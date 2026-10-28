@@ -1,6 +1,8 @@
 from pathlib import Path
+import json
 
 import imageio
+import imageio.v3 as iio
 import numpy as np
 import tifffile
 
@@ -175,6 +177,111 @@ def extract_fps(path: str) -> float:
     
     return None
 
+
+def load_neurofinder(folder_path: str, max_frames: int = None):
+    folder  = Path(folder_path)
+    img_dir = folder / "images"
+
+    if not img_dir.exists():
+        raise FileNotFoundError(f"Not found: {img_dir}")
+
+    img_files = sorted(img_dir.glob("*.tiff"))
+    if max_frames is not None:
+        img_files = img_files[:max_frames]
+
+    print(f"  Loading {len(img_files)} frames...")
+
+    # Read all frames in one tifffile call per file — still individual
+    # but faster than imageio
+    stack = np.array(
+        [tifffile.imread(str(f)) for f in img_files],
+        dtype=np.float32
+    )
+    print(f"  Stack: {stack.shape}")
+
+    # Load ground truth
+    regions_file = folder / "regions" / "regions.json"
+    regions_data = []
+    if regions_file.exists():
+        with open(regions_file) as f:
+            regions_data = json.load(f)
+
+    _, h, w = stack.shape
+
+    # Return label image not binary mask — needed for compute_f1
+    gt_labels = np.zeros((h, w), dtype=np.int32)
+    for i, r in enumerate(regions_data, start=1):
+        for y, x in r.get("coordinates", []):
+            if 0 <= y < h and 0 <= x < w:
+                gt_labels[y, x] = i
+
+    print(f"  GT neurons: {gt_labels.max()}")
+    return stack, gt_labels
+
+
+def load_mendeley_nls(tif_path: str, channel: int = 0) -> np.ndarray:
+    """Load interlaced Mendeley NLS-GCaMP data.
+    
+    Parameters
+    ----------
+    tif_path : str
+        Path to the TIF file.
+    channel : int, default 0
+        Channel to extract (0 = green GCaMP, 1 = red LED marker).
+        
+    Returns
+    -------
+    np.ndarray
+        Float32 array of shape (T, H, W).
+    """
+    path = Path(tif_path)
+    if not path.exists():
+        raise FileNotFoundError(f"TIF file not found: {path}")
+        
+    data = tifffile.imread(str(path))
+    
+    # Check if data is (T, C, H, W)
+    if data.ndim == 4 and data.shape[1] == 2:
+        stack = data[:, channel, :, :]
+    # Or if data was read as flat interlaced (T*C, H, W)
+    elif data.ndim == 3 and data.shape[0] % 2 == 0:
+        data = data.reshape(-1, 2, data.shape[1], data.shape[2])
+        stack = data[:, channel, :, :]
+    else:
+        raise ValueError(f"Expected shape (T, 2, H, W) or interlaced (T*2, H, W), got {data.shape}")
+        
+    return stack.astype(np.float32)
+
+
+def load_huge_tiff(tiff_path: str, max_frames: int = 500) -> np.ndarray:
+    """Load a large TIFF file using memory mapping.
+    
+    Designed for very large files (>1 GB) to avoid loading everything into RAM.
+    
+    Parameters
+    ----------
+    tiff_path : str
+        Path to the huge TIF file.
+    max_frames : int, default 500
+        Maximum number of frames to load into memory.
+        
+    Returns
+    -------
+    np.ndarray
+        Float32 array of shape (frames, H, W).
+    """
+    path = Path(tiff_path)
+    if not path.exists():
+        raise FileNotFoundError(f"TIF file not found: {path}")
+        
+    # Memory-map the file
+    memmap_data = tifffile.memmap(str(path))
+    
+    num_frames = min(max_frames, memmap_data.shape[0])
+    stack = memmap_data[:num_frames].copy().astype(np.float32)
+    print(f"Loaded {num_frames} frames from huge TIFF")
+    
+    return stack
 
 def summarise(data: np.ndarray, name: str = "") -> None:
     """Print a summary of a loaded array (shape, dtype, value range)."""

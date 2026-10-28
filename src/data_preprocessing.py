@@ -85,17 +85,16 @@ def subtract_background(stack: np.ndarray, sigma: float = 50.0) -> np.ndarray:
     return result
 
 
-def compute_dff(stack, fps, window_seconds=30.0, percentile=10.0,
+def compute_dff(stack, dff_window=30, percentile=10.0,
                 min_baseline_factor=0.01):
     """dF/F with robust baseline estimation.
 
     Parameters
+    ----------
     stack : np.ndarray, shape (T, H, W)
         Input fluorescence stack.
-    fps : float
-        Frame rate in Hz. Required to convert window_seconds to frames.
-    window_seconds : float
-        Sliding window size in seconds for baseline percentile.
+    dff_window : int
+        Sliding window size in frames for baseline percentile.
     percentile : float
         Percentile used for baseline estimation (default 10th).
     min_baseline_factor : float
@@ -104,28 +103,22 @@ def compute_dff(stack, fps, window_seconds=30.0, percentile=10.0,
     """
     import warnings
 
-    if fps is None:
-        raise ValueError(
-            "fps must be specified — cannot compute baseline window "
-            "without knowing frame rate"
-        )
-
     T, H, W = stack.shape
-    window_frames = int(window_seconds * fps)
+    window_frames = dff_window
 
     if window_frames < 2:
         window_frames = 2
         warnings.warn(f"Baseline window rounded up to 2 frames "
-                      f"(fps={fps}, window_seconds={window_seconds})")
+                      f"(dff_window={dff_window})")
 
     if window_frames > T // 2:
         warnings.warn(
-            f"Baseline window ({window_frames} frames = {window_seconds}s) "
-            f"is more than half the recording ({T} frames = {T/fps:.1f}s). "
-            f"Consider reducing --dff-window-sec."
+            f"Baseline window ({window_frames} frames) "
+            f"is more than half the recording ({T} frames). "
+            f"Consider reducing --dff-window."
         )
 
-    print(f"  dF/F: fps={fps}, window={window_seconds}s = {window_frames} frames, "
+    print(f"  dF/F: window={window_frames} frames, "
           f"percentile={percentile}")
 
     half = window_frames // 2
@@ -148,19 +141,19 @@ def compute_dff(stack, fps, window_seconds=30.0, percentile=10.0,
 def preprocess(stack,
                fps: float = None,
                do_motion_correct: bool = True,
-               temporal_bin_size: int = None,
-               dff_window_sec: float = 30.0,
+               dff_window: int = 30,
                edge_crop: int = 5) -> np.ndarray:
     """Minimal preprocessing: motion correct, bin, dF/F, crop.
 
     Parameters
+    ----------
     stack : np.ndarray, shape (T, H, W)
     fps : float
-        Frame rate in Hz. Required for dF/F baseline window.
+        Frame rate in Hz.
     do_motion_correct : bool
     temporal_bin_size : int or None
-    dff_window_sec : float
-        Baseline window in seconds (default 30).
+    dff_window : int
+        Baseline window in frames (default 30).
     edge_crop : int
         Pixels to zero at each edge.
     """
@@ -170,15 +163,15 @@ def preprocess(stack,
         print("Motion correction ...")
         result = motion_correct(result)
 
-    if temporal_bin_size and temporal_bin_size > 1:
-        print(f"Temporal binning (size={temporal_bin_size}) ...")
-        result = temporal_bin(result, bin_size=temporal_bin_size)
-        if fps is not None:
-            fps = fps / temporal_bin_size
-            print(f"  Effective fps after binning: {fps:.2f}")
+    # if temporal_bin_size and temporal_bin_size > 1:
+    #     print(f"Temporal binning (size={temporal_bin_size}) ...")
+    #     result = temporal_bin(result, bin_size=temporal_bin_size)
+    #     if fps is not None:
+    #         fps = fps / temporal_bin_size
+    #         print(f"  Effective fps after binning: {fps:.2f}")
 
     print("Computing dF/F ...")
-    result = compute_dff(result, fps=fps, window_seconds=dff_window_sec)
+    result = compute_dff(result, dff_window=dff_window)
 
     if edge_crop > 0:
         print(f"Edge cropping ({edge_crop} px) ...")

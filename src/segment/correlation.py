@@ -81,7 +81,7 @@ def compute_correlation_map(dff: np.ndarray,
 
 
 def segment_correlation(corr_map: np.ndarray,
-                        threshold: float = None,
+                        threshold: float = 0.15,
                         min_area: int = 20,
                         max_area: int = 500,
                         indicator: str = "cytoplasmic") -> np.ndarray:

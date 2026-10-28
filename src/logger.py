@@ -7,9 +7,9 @@ from datetime import datetime
 EXPERIMENTS_CSV = "experiments.csv"
 CSV_HEADER = [
     "run_id", "timestamp", "dataset", "method", "indicator",
-    "motion_correct", "temporal_bin", "fps", "dff_window_sec",
+    "motion_correct", "fps", "dff_window_frames",
     "cp_model", "cp_diameter", "n_neurons", "mean_snr", "std_snr",
-    "global_iou", "n_matched", "notes",
+    "global_iou", "n_matched", "precision", "recall", "f1", "notes",
 ]
 
 def get_next_run_id():
@@ -26,7 +26,8 @@ def get_next_run_id():
     return max(ids, default=0) + 1
 
 def log_experiment(run_id, config, method, n_neurons, snr_values,
-                   global_iou_val=None, n_matched=None):
+                   global_iou_val=None, n_matched=None,
+                   precision=None, recall=None, f1=None):
     # Ensure header exists
     if not os.path.exists(EXPERIMENTS_CSV) or os.path.getsize(EXPERIMENTS_CSV) == 0:
         with open(EXPERIMENTS_CSV, "w", newline="") as f:
@@ -43,9 +44,8 @@ def log_experiment(run_id, config, method, n_neurons, snr_values,
         "method": method,
         "indicator": config["indicator"],
         "motion_correct": config["motion_correct"],
-        "temporal_bin": config.get("temporal_bin", ""),
         "fps": config.get("fps", ""),
-        "dff_window_sec": config.get("dff_window_sec", 30.0),
+        "dff_window_frames": config.get("dff_window_frames", 30.0),
         "cp_model": config.get("cp_model", "") if method == "cellpose" else "",
         "cp_diameter": config.get("cp_diameter", "") if method == "cellpose" else "",
         "n_neurons": n_neurons,
@@ -53,6 +53,9 @@ def log_experiment(run_id, config, method, n_neurons, snr_values,
         "std_snr": f"{std_snr:.2f}",
         "global_iou": f"{global_iou_val:.3f}" if global_iou_val is not None else "",
         "n_matched": n_matched if n_matched is not None else "",
+        "precision": f"{precision:.3f}" if precision is not None else "",
+        "recall": f"{recall:.3f}" if recall is not None else "",
+        "f1": f"{f1:.3f}" if f1 is not None else "",
         "notes": config.get("notes", ""),
     }
     with open(EXPERIMENTS_CSV, "a", newline="") as f:

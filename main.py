@@ -5,12 +5,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from src.data_loading import load_data, summarise, extract_fps
+from src.data_loading import load_data, load_neurofinder, summarise, extract_fps
 from src.data_preprocessing import preprocess
 from src.segment.correlation import compute_correlation_map, segment_correlation
 from src.segment.cellpose import segment_cellpose
 from src.traces import extract_traces, compute_snr
-from src.evaluate import match_rois, global_iou
+from src.evaluate import match_rois, global_iou, compute_f1
 from src.visualize import plot_segmentation_overlay, plot_traces, plot_comparison
 from src.logger import get_next_run_id, log_experiment, save_config
 
@@ -25,10 +25,9 @@ def main():
                         help="Frame rate in Hz (required if not found in file metadata)")
     parser.add_argument("--method", default="both",
                         choices=["both", "correlation", "cellpose"])
-    parser.add_argument("--temporal-bin", type=int, default=None)
     parser.add_argument("--no-motion-correct", action="store_true")
-    parser.add_argument("--dff-window-sec", type=float, default=30.0,
-                        help="dF/F baseline window in seconds (default: 30)")
+    parser.add_argument("--dff-window", type=int, default=30,
+                        help="Sliding window size in FRAMES (not seconds). For 60 fps, 30 frames = 0.5 sec.")
     parser.add_argument("--cp-model", default="cyto3")
     parser.add_argument("--cp-diameter", type=float, default=None)
     parser.add_argument("--notes", default="")
@@ -49,8 +48,7 @@ def main():
         "fps": args.fps,
         "method": args.method,
         "motion_correct": not args.no_motion_correct,
-        "temporal_bin": args.temporal_bin,
-        "dff_window_sec": args.dff_window_sec,
+        "dff_window_frames": args.dff_window,
         "cp_model": args.cp_model,
         "cp_diameter": args.cp_diameter,
         "notes": args.notes,
@@ -61,8 +59,19 @@ def main():
 
     # Step 1: Load
     print("STEP 1: Loading data")
-    stack = load_data(args.data)
-    summarise(stack, args.data)
+    gt_labels = None
+    if os.path.isdir(args.data) and "neurofinder" in args.data.lower():
+        stack, gt_mask, regions_data = load_neurofinder(args.data)
+        _, h, w = stack.shape
+        gt_labels = np.zeros((h, w), dtype=np.int32)
+        for i, r in enumerate(regions_data, start=1):
+            for y, x in r.get("coordinates", []):
+                if 0 <= y < h and 0 <= x < w:
+                    gt_labels[y, x] = i
+        summarise(stack, args.data)
+    else:
+        stack = load_data(args.data)
+        summarise(stack, args.data)
     if stack.ndim != 3:
         print("ERROR: Need (T, H, W) stack")
         return
@@ -88,8 +97,7 @@ def main():
         stack,
         fps=args.fps,
         do_motion_correct=not args.no_motion_correct,
-        temporal_bin_size=args.temporal_bin,
-        dff_window_sec=args.dff_window_sec,
+        dff_window=args.dff_window,
         edge_crop=5,
     )
     summarise(dff, "Preprocessed dF/F")
@@ -149,13 +157,25 @@ def main():
     # Step 5: Logging
     print("\nSTEP 5: Logging experiment")
     if run_corr and labels_corr is not None:
+        p_corr, r_corr, f1_corr = None, None, None
+        if gt_labels is not None:
+            metrics = compute_f1(labels_corr, gt_labels)
+            p_corr, r_corr, f1_corr = metrics["precision"], metrics["recall"], metrics["f1"]
+            print(f"  Correlation vs GT -> F1: {f1_corr:.3f}, Precision: {p_corr:.3f}, Recall: {r_corr:.3f}")
         log_experiment(run_id, config, "correlation",
                        labels_corr.max(), snr_corr,
-                       global_iou_val, n_matched)
+                       global_iou_val, n_matched,
+                       p_corr, r_corr, f1_corr)
     if run_cp and labels_cell is not None:
+        p_cp, r_cp, f1_cp = None, None, None
+        if gt_labels is not None:
+            metrics = compute_f1(labels_cell, gt_labels)
+            p_cp, r_cp, f1_cp = metrics["precision"], metrics["recall"], metrics["f1"]
+            print(f"  Cellpose vs GT -> F1: {f1_cp:.3f}, Precision: {p_cp:.3f}, Recall: {r_cp:.3f}")
         log_experiment(run_id, config, "cellpose",
                        labels_cell.max(), snr_cell,
-                       global_iou_val, n_matched)
+                       global_iou_val, n_matched,
+                       p_cp, r_cp, f1_cp)
     save_config(run_id, config, args.output_dir)
 
     # Step 6: Visualisation
