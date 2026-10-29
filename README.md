@@ -1,30 +1,23 @@
 # neuroseg
 
-Automatic detection and segmentation of active neuron somata in 2D+t calcium imaging data.
+Detection of neuronal cell bodies in 2D+t calcium imaging, comparing temporal and
+morphological evidence.
 
 ## Overview
 
-Manual annotation of active neurons in calcium imaging videos is time consuming and subjective.  
-This pipeline provides an automatic, end‑to‑end tool to segment active neurons and extract their activity traces.
+Calcium imaging records images over time, so there are two independent sources of
+evidence that a neuron sits at a given location: how it looks in a summary image, and
+how its pixels fluctuate over time.
 
-## Background
+- **Correlation** detection uses only the fluctuation, so it is blind to silent cells.
+- **Cellpose** uses only the appearance, so it is blind to activity.
 
-Neurons fire action potentials this causes a temporary rise in intracellular calcium.  
-Calcium imaging uses fluorescent indicators that brighten when calcium increases.  
-Active neurons literally light up over time.  
-This pipeline processes such videos to find and track those active cells.
+This repository runs both and scores them against Neurofinder ground truth. It is the
+basis for three questions: whether combining the two kinds of evidence detects more
+neurons than either alone, how each degrades as motion increases, and whether
+correlation detection is biased towards active neurons.
 
-## Features
-
-- Supports `.tif`, `.avi`, and `.czi` files.
-- Motion correction, temporal binning, and robust `dF/F` calculation.
-- Two segmentation methods:
-  - **Correlation** – uses temporal synchrony of neighbouring pixels.
-  - **Cellpose** – deep learning based on morphology.
-- Full experiment logging: CSV summary + YAML config per run.
-- Evaluation metrics: neuron count, SNR, IoU.
-
-## Installation
+## Setup
 
 ```bash
 git clone https://github.com/shaizalyasin/neuroseg.git
@@ -32,55 +25,147 @@ cd neuroseg
 pip install -r requirements.txt
 ```
 
+Paths are not hardcoded, because the data root differs between the cluster and local
+development:
+
+```bash
+export NEUROSEG_DATA=$WORK/neuroseg/data      # defaults to ./data
+export NEUROSEG_OUTPUT=$WORK/neuroseg/output  # defaults to ./results
+```
+
+Datasets are the 19 labelled Neurofinder training series. A series is named by number
+(`02.00`); both the flat and doubled-up directory layouts are handled.
+
 ## Usage
 
-Run the pipeline using `main.py`. All configuration is done via command‑line arguments.
+```bash
+# Baseline, both methods, on the development series
+python main.py --series 02.00
 
-### Arguments
+# Development run on a frame cap (see the warning below)
+python main.py --series 02.00 --max-frames 500
+
+# One method, on a held-out lab
+python main.py --series 03.00 --method correlation
+```
+
+### Key arguments
 
 | Argument | Description | Default |
 |----------|-------------|---------|
-| `--data` | Path to input file (`.tif`, `.avi`, `.czi`). | **required** |
-| `--indicator` | Type of calcium indicator: `cytoplasmic` or `nls`. | `cytoplasmic` |
-| `--method` | Segmentation method(s): `correlation`, `cellpose`, or `both`. | `both` |
-| `--output-dir` | Folder where result images are saved. | `results` |
-| `--no-motion-correct` | Skip motion correction. | `False` |
-| `--cp-diameter` | Expected neuron diameter (pixels). Auto‑estimated if `None`. | `None` |
+| `--series` | Neurofinder series name (`02.00`) or path | `02.00` |
+| `--method` | `correlation`, `cellpose`, or `both` | `both` |
+| `--max-frames` | Cap frames. **Development only** | all |
+| `--projection` | Projection Cellpose sees: `mean` or `max` | `mean` |
+| `--dff-window-seconds` | dF/F baseline smoothing, in seconds | `4.0` |
+| `--background-stage` | `after_dff`, `before_dff` or `none` | `after_dff` |
+| `--dff-baseline` | `smoothed`, `global` or `sliding` | `smoothed` |
+| `--cp-diameter` | Expected neuron diameter in px, auto if unset | `None` |
+| `--gpu` | Run Cellpose on GPU | `False` |
+| `--seed` | Random seed, recorded in the log | `0` |
 
-### Examples
+Two arguments are not free choices:
+
+- `--max-frames` is not a neutral knob. Correlation quality depends on the number of
+  timepoints, so a short movie handicaps the temporal method specifically. Use the same
+  cap for every condition being compared, and full length for final results.
+- `--projection mean` keeps the morphology channel activity-blind. `max` brightens
+  active cells, which would make Cellpose partly activity-dependent and confound H3.
+
+## Preprocessing
+
+Motion correction, then dF/F, then background subtraction, frozen across all
+conditions.
+
+Background subtraction runs *after* dF/F. Subtracting a blurred copy first centres the
+data near zero and makes it partly negative, and dF/F then divides by a negative
+baseline: measured on `02.00`, F0 came out at -155 and 64% of the output pinned to the
+lower bound.
+
+The dF/F baseline is the 10th percentile per pixel over the whole recording, taken
+after averaging each pixel over `--dff-window-seconds`. The smoothing is what makes a
+low percentile usable: 24.6% of raw values in this data are exactly 0, so the
+unsmoothed 10th percentile is 0 for 97% of pixels. The result is not clipped.
+
+Per-neuron activity is **not** read off that stack. A single pixel in a single frame is
+shot-noise dominated here, so traces are extracted as raw ROI means and converted with
+`src.traces.trace_dff`, where spatial averaging makes the baseline well defined.
+
+## Scoring
+
+The headline metric reproduces the Neurofinder benchmark: one-to-one matching on region
+centres, greedy in ground-truth order, 5 px threshold, reported as precision, recall and
+F1 plus pixel-level inclusion and exclusion. IoU-matched F1 at 0.5 and 0.3 is reported
+alongside as a secondary convention.
+
+The `neurofinder` package is not installable under numpy 2 (it imports the removed
+`numpy.NaN`), so its algorithm is reimplemented in [src/evaluate.py](src/evaluate.py).
+The reimplementation was verified against the real package on 14 cases built from real
+ground truth, agreeing to within 4.4e-16; those expected values are pinned in
+[tests/test_evaluate.py](tests/test_evaluate.py).
+
+Pixel metrics such as Dice and mean IoU are deliberately not reported: a model that
+fuses a cluster of neurons into one blob scores well on them while detecting the wrong
+number of cells. The task is instance detection.
+
+## Splits
+
+Splits are by **lab**, not by series: `00.xx` and `02.xx` are both Svoboda, so a split
+on series number would put the same prep and optics on both sides. Training is Svoboda;
+Hausser, Losonczy and Harvey are held out. `04.01` runs at 3 Hz against 7–8 Hz
+elsewhere and is excluded from pooled results.
 
 ```bash
-python main.py --data path/to/your/example.tif --indicator cytoplasmic --method both
+python -c "from src.splits import describe_splits; print(describe_splits())"
 ```
 
-### Output
+## Output
 
-- **Visualisations:** Saved in `--output-dir` – segmentation overlays, activity traces.
-- **Experiment log:** `experiments.csv` in the project root contains run ID, method, neuron count, mean SNR, global IoU, and more.
-- **Configuration:** Each run stores a full `config.yaml` inside `experiments/exp_XXX/`.
+Results go to `$NEUROSEG_OUTPUT`, never into git.
+
+- `runs/<uid>/config.yaml` and `runs/<uid>/metrics.json` — one directory per run, the
+  source of truth. The UID is collision-free, so concurrent cluster jobs cannot
+  overwrite each other.
+- `experiments.csv` — derived from those directories, rebuilt on each local run:
+
+  ```bash
+  python -c "from src.logger import rebuild_experiments_csv; rebuild_experiments_csv()"
+  ```
+- `<uid>_*.png` — segmentation overlays and trace plots.
 
 ## Project structure
 
 ```
 neuroseg/
-├── data/                    # your datasets
-├── experiments/             # config.yaml per run
-├── results/                 # output images
+├── main.py                     # baseline pipeline entry point
 ├── src/
-│   ├── data_loading.py      # load .tif/.avi/.czi
-│   ├── data_preprocessing.py # motion correction, dF/F
-│   ├── evaluate.py          # IoU, ROI matching
-│   ├── logger.py            # CSV + YAML logging
-│   ├── traces.py            # trace extraction, SNR
-│   ├── visualize.py         # plotting overlays and traces
+│   ├── config.py               # data/output roots from the environment
+│   ├── data_loading.py         # Neurofinder loader, frame rate from info.json
+│   ├── data_preprocessing.py   # motion correction, background, dF/F
+│   ├── regions.py              # region lists, label images, centroids
+│   ├── evaluate.py             # centroid and IoU matched scoring
+│   ├── splits.py               # lab-level splits
+│   ├── logger.py               # per-run config and metrics
+│   ├── traces.py               # trace extraction, SNR
+│   ├── visualize.py            # overlays and trace plots
 │   └── segment/
-│       ├── correlation.py   # correlation segmentation
-│       └── cellpose.py      # deep learning segmentation
-├── main.py
-└── experiments.csv          # log of all runs
+│       ├── correlation.py      # temporal evidence
+│       └── cellpose.py         # morphological evidence
+└── tests/
+```
+
+Cellpose 4.x ignores `model_type` and always loads its single `cpsam` model, so earlier
+log rows recording `cp_model=cyto3` were in fact `cpsam` runs.
+
+## Tests
+
+```bash
+python -m pytest tests
 ```
 
 ## References
 
-- **Correlation method** - https://orgerlab.org/wp-content/uploads/2016/12/2016-Correlating.pdf
-- **Cellpose** - https://github.com/MouseLand/cellpose 
+- **Correlation method** — https://orgerlab.org/wp-content/uploads/2016/12/2016-Correlating.pdf
+- **Cellpose** — https://github.com/MouseLand/cellpose
+- **Neurofinder benchmark** — http://neurofinder.codeneuro.org
+- **Matching criterion and reference scores** — HNCcorr, arXiv:1703.01999

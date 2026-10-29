@@ -5,9 +5,16 @@ matplotlib==3.10.8
 tifffile==2025.5.10
 imageio==2.37.0
 imageio-ffmpeg==0.6.0
-opencv-python==4.13.0.92
-cellpose==4.1.1
-aicsimageio==3.3.1
-aicspylibczi==3.3.1
 tqdm==4.66.2
 PyYAML==6.0.1
+pytest==8.3.4
+
+# Cellpose 4.x ignores model_type and always loads cpsam. The cluster has
+# 4.2.1.1 installed in ~/.local; keep this pin in step with it.
+cellpose==4.1.1
+
+# torch comes with cellpose; the cluster has 2.14.1 in ~/.local.
+#
+# NOT installable: neurofinder==1.1.1 imports numpy.NaN, removed in numpy 2.
+# Its centroid matching is reimplemented in src/evaluate.py and verified
+# against the real package output. See PLAN.md.

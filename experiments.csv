@@ -1,3 +1,0 @@
-run_id,timestamp,dataset,method,indicator,motion_correct,fps,dff_window_frames,cp_model,cp_diameter,n_neurons,mean_snr,std_snr,global_iou,n_matched,precision,recall,f1,notes
-1,2026-06-18T23:54:04,6s.tif,correlation,cytoplasmic,False,60.0,30,,,7,9.32,4.23,0.000,0,,,,
-1,2026-06-18T23:54:04,6s.tif,cellpose,cytoplasmic,False,60.0,30,cyto3,,5,5.97,0.87,0.000,0,,,,

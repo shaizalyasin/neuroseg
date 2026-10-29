@@ -4,77 +4,106 @@ from skimage.filters import threshold_otsu
 from skimage.measure import regionprops
 from tqdm import tqdm
 
+CORRELATION_WINDOW = 5
+LOWPASS_SIGMA = 2.0
+TILE_PX = 128
+
 
 def compute_correlation_map(dff: np.ndarray,
-                            window: int = 5,
-                            lowpass_sigma: float = 2.0) -> np.ndarray:
+                            window: int = CORRELATION_WINDOW,
+                            lowpass_sigma: float = LOWPASS_SIGMA,
+                            tile: int = TILE_PX) -> np.ndarray:
     """Build a correlation map from a dF/F stack.
 
     For every pixel, compute the average Pearson correlation with its
     neighbors in a (window x window) patch. Neuron bodies appear as
     bright blobs because their pixels fluctuate in sync.
 
+    Computed in spatial tiles and accumulated, so the temporally filtered
+    copy of the stack is never materialised in full: at 8000 x 512 x 512 that
+    copy alone is ~8 GB. The temporal low-pass filter runs along time only and
+    mixes no pixels, so tiling in space with a `window // 2` halo gives the
+    same result as filtering the whole stack at once.
+
     Parameters
+    ----------
     dff : np.ndarray
         dF/F stack of shape (T, H, W).
     window : int
         Size of the neighborhood window (must be odd).
     lowpass_sigma : float
         Sigma for temporal low-pass filter before correlation.
+    tile : int
+        Spatial tile edge in pixels. Peak extra memory is roughly
+        T * (tile + window) ** 2 * 4 bytes.
 
     Returns
+    -------
     np.ndarray
         Correlation map of shape (H, W), values roughly in [-1, 1].
     """
+    if window % 2 == 0:
+        raise ValueError(f"window must be odd, got {window}")
 
     T, H, W = dff.shape
-    n_shifts = (window * window) - 1
-    print(f"  Computing correlation map: {H}x{W} image, "
-          f"{window}x{window} window ({n_shifts} neighbor shifts)")
-
-    # Step 1: low-pass filter along time axis
-    filtered = gaussian_filter1d(dff, sigma=lowpass_sigma, axis=0)
-
-    # Step 2: for each pixel compute mean correlation with neighbors
     pad = window // 2
+    n_neighbors = (window * window) - 1
+    print(f"  Computing correlation map: {H}x{W} image, "
+          f"{window}x{window} window ({n_neighbors} neighbor shifts), "
+          f"tile={tile}")
+
     corr_map = np.zeros((H, W), dtype=np.float32)
 
-    mean = np.mean(filtered, axis=0)
-    std = np.std(filtered, axis=0)
-    std[std < 1e-8] = 1e-8
+    tile_starts = [(y, x)
+                   for y in range(0, H, tile)
+                   for x in range(0, W, tile)]
 
-    for dy in tqdm(range(-pad, pad + 1), desc="Correlation map"):
-        for dx in range(-pad, pad + 1):
-            if dy == 0 and dx == 0:
-                continue
+    for y0, x0 in tqdm(tile_starts, desc="Correlation map"):
+        y1 = min(y0 + tile, H)
+        x1 = min(x0 + tile, W)
 
-            # Center region
-            y0_c = max(0, -dy)
-            y1_c = H - max(0, dy)
-            x0_c = max(0, -dx)
-            x1_c = W - max(0, dx)
+        # Halo so neighbour shifts stay inside the loaded block.
+        hy0, hy1 = max(0, y0 - pad), min(H, y1 + pad)
+        hx0, hx1 = max(0, x0 - pad), min(W, x1 + pad)
 
-            # Neighbor region
-            y0_n = max(0, dy)
-            y1_n = H - max(0, -dy)
-            x0_n = max(0, dx)
-            x1_n = W - max(0, -dx)
+        filtered = gaussian_filter1d(dff[:, hy0:hy1, hx0:hx1],
+                                     sigma=lowpass_sigma, axis=0)
+        mean = np.mean(filtered, axis=0)
+        std = np.std(filtered, axis=0)
+        std[std < 1e-8] = 1e-8
 
-            center = filtered[:, y0_c:y1_c, x0_c:x1_c]
-            neighbor = filtered[:, y0_n:y1_n, x0_n:x1_n]
+        for dy in range(-pad, pad + 1):
+            for dx in range(-pad, pad + 1):
+                if dy == 0 and dx == 0:
+                    continue
 
-            # Pearson correlation
-            c_mean = mean[y0_c:y1_c, x0_c:x1_c]
-            c_std = std[y0_c:y1_c, x0_c:x1_c]
-            n_mean = mean[y0_n:y1_n, x0_n:x1_n]
-            n_std = std[y0_n:y1_n, x0_n:x1_n]
+                # Output pixels in this tile whose neighbour is inside the image.
+                vy0, vy1 = max(y0, -dy), min(y1, H - dy)
+                vx0, vx1 = max(x0, -dx), min(x1, W - dx)
+                if vy0 >= vy1 or vx0 >= vx1:
+                    continue
 
-            cov = np.mean((center - c_mean) * (neighbor - n_mean), axis=0)
-            r = cov / (c_std * n_std)
+                # Same ranges in halo-local coordinates.
+                cy0, cy1 = vy0 - hy0, vy1 - hy0
+                cx0, cx1 = vx0 - hx0, vx1 - hx0
+                ny0, ny1 = vy0 + dy - hy0, vy1 + dy - hy0
+                nx0, nx1 = vx0 + dx - hx0, vx1 + dx - hx0
 
-            corr_map[y0_c:y1_c, x0_c:x1_c] += r
+                center = filtered[:, cy0:cy1, cx0:cx1]
+                neighbor = filtered[:, ny0:ny1, nx0:nx1]
 
-    n_neighbors = (window * window) - 1
+                c_mean = mean[cy0:cy1, cx0:cx1]
+                c_std = std[cy0:cy1, cx0:cx1]
+                n_mean = mean[ny0:ny1, nx0:nx1]
+                n_std = std[ny0:ny1, nx0:nx1]
+
+                cov = np.mean((center - c_mean) * (neighbor - n_mean), axis=0)
+                r = cov / (c_std * n_std)
+
+                corr_map[vy0:vy1, vx0:vx1] += r
+
+        del filtered
+
     corr_map /= n_neighbors
 
     return corr_map
@@ -83,11 +112,11 @@ def compute_correlation_map(dff: np.ndarray,
 def segment_correlation(corr_map: np.ndarray,
                         threshold: float = 0.15,
                         min_area: int = 20,
-                        max_area: int = 500,
-                        indicator: str = "cytoplasmic") -> np.ndarray:
+                        max_area: int = 500) -> np.ndarray:
     """Threshold a correlation map and label connected components as ROIs.
 
     Parameters
+    ----------
     corr_map : np.ndarray
         Correlation map of shape (H, W).
     threshold : float or None
@@ -96,22 +125,12 @@ def segment_correlation(corr_map: np.ndarray,
         Minimum ROI area in pixels.
     max_area : int
         Maximum ROI area in pixels.
-    indicator : str
-        'cytoplasmic' or 'nls'. NLS nuclei are small and round, so
-        tighter area and eccentricity filters are applied.
 
     Returns
+    -------
     np.ndarray
         Integer label image (H, W) where 0 = background, 1..N = ROI IDs.
     """
-    # Override area bounds and shape constraints based on indicator
-    if indicator == "nls":
-        max_area = min(max_area, 300)
-        max_eccentricity = 0.85
-        print(f"  NLS mode: max_area={max_area}, max_eccentricity={max_eccentricity}")
-    else:
-        max_eccentricity = 1.0
-
     corr_map = np.nan_to_num(corr_map, nan=0.0, posinf=0.0, neginf=0.0)
 
     if threshold is None:
@@ -123,17 +142,12 @@ def segment_correlation(corr_map: np.ndarray,
     binary = corr_map > threshold
     labels, n_found = label(binary)
 
-    # Filter by area and eccentricity
     filtered = np.zeros_like(labels)
     new_id = 0
     n_rejected_area = 0
-    n_rejected_shape = 0
     for region in regionprops(labels):
         if not (min_area <= region.area <= max_area):
             n_rejected_area += 1
-            continue
-        if region.eccentricity > max_eccentricity:
-            n_rejected_shape += 1
             continue
         new_id += 1
         filtered[labels == region.label] = new_id
@@ -142,7 +156,5 @@ def segment_correlation(corr_map: np.ndarray,
           f"(threshold={threshold:.3f}, area={min_area}-{max_area})")
     if n_rejected_area > 0:
         print(f"    Rejected {n_rejected_area} ROIs by area")
-    if n_rejected_shape > 0:
-        print(f"    Rejected {n_rejected_shape} ROIs by eccentricity (>{max_eccentricity:.2f})")
 
     return filtered

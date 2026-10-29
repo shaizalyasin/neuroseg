@@ -1,4 +1,50 @@
 import numpy as np
+from scipy.ndimage import uniform_filter1d
+
+
+def trace_dff(traces: np.ndarray,
+              rate_hz: float,
+              window_seconds: float = 4.0,
+              percentile: float = 10.0) -> np.ndarray:
+    """dF/F of ROI-averaged raw traces.
+
+    This is the right place to measure activity amplitude, not the per-pixel
+    dF/F stack. Raw Neurofinder data is photon-starved -- 24.6% of pixel
+    values are exactly 0 -- so a single pixel's dF/F is shot-noise dominated
+    and its baseline is ill-defined. Averaging over an ROI first raises the
+    signal well clear of that noise, and only then is a per-trace baseline
+    meaningful.
+
+    Parameters
+    ----------
+    traces : np.ndarray
+        (N, T) array of RAW mean fluorescence per ROI, not dF/F.
+    rate_hz : float
+        Frame rate, from info.json.
+    window_seconds : float
+        Smoothing applied before the baseline percentile, matching the
+        per-pixel chain.
+    percentile : float
+        Percentile taken as the resting baseline F0.
+
+    Returns
+    -------
+    np.ndarray
+        (N, T) dF/F traces, unclipped.
+    """
+    if traces.size == 0:
+        return traces.astype(np.float32)
+
+    smooth_frames = max(2, int(round(window_seconds * rate_hz)))
+    smoothed = uniform_filter1d(traces.astype(np.float32),
+                                size=smooth_frames, axis=1)
+    baseline = np.percentile(smoothed, percentile, axis=1, keepdims=True)
+
+    positive = baseline[baseline > 0]
+    floor = float(np.percentile(positive, 1)) if positive.size else 1.0
+    baseline = np.maximum(baseline, floor)
+
+    return (traces - baseline) / baseline
 
 
 def extract_traces(stack: np.ndarray, labels: np.ndarray) -> np.ndarray:

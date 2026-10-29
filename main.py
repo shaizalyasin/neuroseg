@@ -1,226 +1,268 @@
+"""Phase 1 baseline: run both detection methods on a Neurofinder series and
+score them against ground truth.
+
+The two methods use independent evidence. Correlation detection reads only
+temporal fluctuation; Cellpose reads only morphology. Scoring is
+Neurofinder-compatible centroid matching, with IoU matching reported
+alongside.
+"""
 import argparse
-import os
-import numpy as np
+import time
+from pathlib import Path
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 
-from src.data_loading import load_data, load_neurofinder, summarise, extract_fps
-from src.data_preprocessing import preprocess
+from src.config import output_root
+from src.data_loading import load_neurofinder, frame_rate, summarise
+from src.data_preprocessing import BACKGROUND_STAGE, DFF_WINDOW_SECONDS, preprocess
+from src.evaluate import score
+from src.logger import log_run, new_uid, snr_summary
+from src.regions import labels_to_regions, regions_to_labels
+from src.segment.cellpose import DEFAULT_MODEL, segment_cellpose
 from src.segment.correlation import compute_correlation_map, segment_correlation
-from src.segment.cellpose import segment_cellpose
-from src.traces import extract_traces, compute_snr
-from src.evaluate import match_rois, global_iou, compute_f1
-from src.visualize import plot_segmentation_overlay, plot_traces, plot_comparison
-from src.logger import get_next_run_id, log_experiment, save_config
+from src.splits import lab_of, split_by_lab
+from src.traces import compute_snr, extract_traces, trace_dff
+from src.visualize import plot_comparison, plot_segmentation_overlay, plot_traces
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Neuron detection baseline on a Neurofinder series")
+    parser.add_argument("--series", default="02.00",
+                        help="Series name (e.g. 02.00) or path to its directory")
+    parser.add_argument("--max-frames", type=int, default=None,
+                        help="Cap frames (development only; handicaps the "
+                             "correlation method, so keep it identical across "
+                             "all conditions being compared)")
+    parser.add_argument("--method", default="both",
+                        choices=["both", "correlation", "cellpose"])
+    parser.add_argument("--projection", default="mean", choices=["mean", "max"],
+                        help="Projection Cellpose sees. 'mean' keeps the "
+                             "morphology channel activity-blind, which H3 "
+                             "depends on; 'max' brightens active cells")
+    parser.add_argument("--output-dir", default=None,
+                        help="Defaults to NEUROSEG_OUTPUT, else ./results")
+    parser.add_argument("--no-motion-correct", action="store_true")
+    parser.add_argument("--background-stage", default=BACKGROUND_STAGE,
+                        choices=["after_dff", "before_dff", "none"],
+                        help="Where background subtraction runs. 'before_dff' "
+                             "divides by a negative baseline and is kept only "
+                             "to reproduce that comparison")
+    parser.add_argument("--dff-baseline", default="smoothed",
+                        choices=["smoothed", "global", "sliding"],
+                        help="dF/F baseline: per-pixel over the whole "
+                             "recording after temporal smoothing, without "
+                             "smoothing, or the old sliding window")
+    parser.add_argument("--dff-window-seconds", type=float,
+                        default=DFF_WINDOW_SECONDS,
+                        help="Sliding baseline window in SECONDS, converted "
+                             "using the recording's rate from info.json. "
+                             "Ignored by the global baseline")
+    parser.add_argument("--corr-threshold", type=float, default=0.15)
+    parser.add_argument("--corr-min-area", type=int, default=20)
+    parser.add_argument("--corr-max-area", type=int, default=500)
+    parser.add_argument("--cp-model", default=DEFAULT_MODEL)
+    parser.add_argument("--cp-diameter", type=float, default=None)
+    parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--hypothesis", default="baseline")
+    parser.add_argument("--notes", default="")
+    return parser.parse_args()
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Neuron segmentation pipeline")
-    parser.add_argument("--data", required=True, help="Path to input file")
-    parser.add_argument("--output-dir", default="results")
-    parser.add_argument("--indicator", default="cytoplasmic",
-                        choices=["cytoplasmic", "nls"])
-    parser.add_argument("--fps", type=float, default=None,
-                        help="Frame rate in Hz (required if not found in file metadata)")
-    parser.add_argument("--method", default="both",
-                        choices=["both", "correlation", "cellpose"])
-    parser.add_argument("--no-motion-correct", action="store_true")
-    parser.add_argument("--dff-window", type=int, default=30,
-                        help="Sliding window size in FRAMES (not seconds). For 60 fps, 30 frames = 0.5 sec.")
-    parser.add_argument("--cp-model", default="cyto3")
-    parser.add_argument("--cp-diameter", type=float, default=None)
-    parser.add_argument("--notes", default="")
-    args = parser.parse_args()
+    args = parse_args()
+    np.random.seed(args.seed)
 
-    os.makedirs(args.output_dir, exist_ok=True)
+    out_dir = output_root() if args.output_dir is None else Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.indicator == "nls" and args.cp_model == "cyto3":
-        args.cp_model = "nuclei"
+    uid = new_uid()
+    started = time.time()
+    print(f"\n{'=' * 60}\n  RUN {uid}\n{'=' * 60}\n")
+
+    # Step 1: load. Rate and lab come from info.json, never guessed.
+    print("STEP 1: Loading data")
+    stack, gt_regions, info = load_neurofinder(args.series,
+                                               max_frames=args.max_frames)
+    if stack.ndim != 3:
+        raise ValueError(f"Need a (T, H, W) stack, got {stack.shape}")
+    if not gt_regions:
+        raise ValueError(f"No ground truth for {args.series}; "
+                         "Phase 1 scoring needs a labelled series")
+
+    rate_hz = frame_rate(info)
+    series = info["series"]
+    lab = lab_of(series)
+    splits = split_by_lab()
+    split = ("train" if series in splits["train"]
+             else "heldout" if series in splits["heldout"]
+             else "excluded")
+    shape = stack.shape[1:]
+    summarise(stack, f"{series} raw")
+    print(f"  Lab: {lab} | split: {split} | rate: {rate_hz} Hz")
+
+    # Step 2: preprocess. Order is frozen: motion, background, dF/F.
+    print("\nSTEP 2: Preprocessing")
+    dff = preprocess(
+        stack,
+        rate_hz=rate_hz,
+        do_motion_correct=not args.no_motion_correct,
+        background_stage=args.background_stage,
+        baseline=args.dff_baseline,
+        window_seconds=args.dff_window_seconds,
+    )
+    summarise(dff, "Preprocessed dF/F")
+
+    # Morphology evidence comes from the raw stack, not dF/F: dF/F suppresses
+    # the structure Cellpose keys on.
+    projection = (np.mean(stack, axis=0) if args.projection == "mean"
+                  else np.max(stack, axis=0))
 
     run_corr = args.method in ("both", "correlation")
     run_cp = args.method in ("both", "cellpose")
 
-    config = {
-        "dataset": os.path.basename(args.data),
-        "data_path": args.data,
-        "indicator": args.indicator,
-        "fps": args.fps,
-        "method": args.method,
+    shared_config = {
+        "hypothesis": args.hypothesis,
+        "dataset": series,
+        "lab": lab,
+        "split": split,
+        "seed": args.seed,
+        "rate_hz": rate_hz,
+        "n_frames_loaded": info["n_frames_loaded"],
+        "n_frames_total": info["n_frames_total"],
         "motion_correct": not args.no_motion_correct,
-        "dff_window_frames": args.dff_window,
-        "cp_model": args.cp_model,
-        "cp_diameter": args.cp_diameter,
+        "background_stage": args.background_stage,
+        "dff_baseline": args.dff_baseline,
+        "dff_window_seconds": (args.dff_window_seconds
+                               if args.dff_baseline != "global" else ""),
         "notes": args.notes,
     }
 
-    run_id = get_next_run_id()
-    print(f"\n{'='*50}\n  EXPERIMENT RUN {run_id:03d}\n{'='*50}\n")
+    results = {}
 
-    # Step 1: Load
-    print("STEP 1: Loading data")
-    gt_labels = None
-    if os.path.isdir(args.data) and "neurofinder" in args.data.lower():
-        stack, gt_mask, regions_data = load_neurofinder(args.data)
-        _, h, w = stack.shape
-        gt_labels = np.zeros((h, w), dtype=np.int32)
-        for i, r in enumerate(regions_data, start=1):
-            for y, x in r.get("coordinates", []):
-                if 0 <= y < h and 0 <= x < w:
-                    gt_labels[y, x] = i
-        summarise(stack, args.data)
-    else:
-        stack = load_data(args.data)
-        summarise(stack, args.data)
-    if stack.ndim != 3:
-        print("ERROR: Need (T, H, W) stack")
-        return
-
-    auto_fps = extract_fps(args.data)
-    if args.fps is None:
-        if auto_fps is not None:
-            args.fps = auto_fps
-            print(f"  Auto-detected FPS from file metadata: {args.fps:.2f} Hz")
-        else:
-            args.fps = 6.0
-    else:
-        print(f"  Using provided FPS: {args.fps:.2f} Hz")
-        if auto_fps is not None and abs(args.fps - auto_fps) > 0.1:
-            print(f"  Warning: Provided FPS ({args.fps}) differs from file metadata ({auto_fps:.2f})")
-
-    # Update config with final fps
-    config["fps"] = args.fps
-
-    # Step 2: Preprocess
-    print("\nSTEP 2: Preprocessing")
-    dff = preprocess(
-        stack,
-        fps=args.fps,
-        do_motion_correct=not args.no_motion_correct,
-        dff_window=args.dff_window,
-        edge_crop=5,
-    )
-    summarise(dff, "Preprocessed dF/F")
-
-    # Projections
-    mean_proj_raw = np.mean(stack, axis=0)
-    max_proj_raw  = np.max(stack, axis=0)
-
-    if args.indicator == "nls":
-        proj_for_cellpose = mean_proj_raw    
-        print("  Using MEAN projection for Cellpose (NLS indicator)")
-    else:
-        proj_for_cellpose = max_proj_raw     
-        print("  Using MAX projection for Cellpose (cytoplasmic indicator)")
-
-    # Step 3a: Correlation
+    # Step 3a: temporal evidence.
     labels_corr = None
     traces_corr = None
-    snr_corr = np.array([])
     if run_corr:
-        print("\nSTEP 3a: Correlation segmentation")
+        print("\nSTEP 3a: Correlation segmentation (temporal evidence)")
         corr_map = compute_correlation_map(dff)
-        labels_corr = segment_correlation(corr_map, indicator=args.indicator)
+        labels_corr = segment_correlation(
+            corr_map,
+            threshold=args.corr_threshold,
+            min_area=args.corr_min_area,
+            max_area=args.corr_max_area,
+        )
+        pred_regions = labels_to_regions(labels_corr)
+        metrics = score(gt_regions, pred_regions, shape=shape)
         if labels_corr.max() > 0:
-            traces_corr = extract_traces(dff, labels_corr)
-            snr_corr = compute_snr(traces_corr)
+            traces_corr = trace_dff(extract_traces(stack, labels_corr),
+                                    rate_hz, args.dff_window_seconds)
+            metrics.update(snr_summary(compute_snr(traces_corr)))
+        results["correlation"] = (metrics, {
+            **shared_config,
+            "condition": "temporal_only",
+            "method": "correlation",
+            "corr_threshold": args.corr_threshold,
+            "corr_min_area": args.corr_min_area,
+            "corr_max_area": args.corr_max_area,
+        })
+        _report("Correlation", metrics)
 
-    # Step 3b: Cellpose
+    # Step 3b: morphological evidence.
     labels_cell = None
     traces_cell = None
-    snr_cell = np.array([])
     if run_cp:
-        print("\nSTEP 3b: Cellpose segmentation")
+        print("\nSTEP 3b: Cellpose segmentation (morphological evidence)")
         labels_cell = segment_cellpose(
-            proj_for_cellpose,
-            model_type=args.cp_model,
+            projection,
+            pretrained_model=args.cp_model,
             diameter=args.cp_diameter,
-            indicator=args.indicator,
-            use_gpu=False,
+            use_gpu=args.gpu,
         )
+        pred_regions = labels_to_regions(labels_cell)
+        metrics = score(gt_regions, pred_regions, shape=shape)
         if labels_cell.max() > 0:
-            traces_cell = extract_traces(dff, labels_cell)
-            snr_cell = compute_snr(traces_cell)
+            traces_cell = trace_dff(extract_traces(stack, labels_cell),
+                                    rate_hz, args.dff_window_seconds)
+            metrics.update(snr_summary(compute_snr(traces_cell)))
+        results["cellpose"] = (metrics, {
+            **shared_config,
+            "condition": "morphology_only",
+            "method": "cellpose",
+            "projection": args.projection,
+            "cp_model": args.cp_model,
+            "cp_diameter": args.cp_diameter,
+        })
+        _report("Cellpose", metrics)
 
-    # Step 4: Cross-method comparison
-    global_iou_val = None
-    n_matched = None
-    if run_corr and run_cp and labels_corr is not None and labels_cell is not None:
-        if labels_corr.max() > 0 and labels_cell.max() > 0:
-            print("\nSTEP 4: Cross-method evaluation")
-            matched, only_corr, only_cell = match_rois(labels_corr, labels_cell)
-            n_matched = len(matched)
-            global_iou_val = global_iou(labels_corr, labels_cell)
-            print(f"  Global IoU: {global_iou_val:.3f}")
-            print(f"  Matched ROIs: {n_matched}")
+    # Step 4: log one row per method.
+    print("\nSTEP 4: Logging")
+    runtime = time.time() - started
+    for method, (metrics, config) in results.items():
+        log_run(f"{uid}-{method}", {**config, "runtime_s": round(runtime, 1)},
+                metrics)
 
-    # Step 5: Logging
-    print("\nSTEP 5: Logging experiment")
-    if run_corr and labels_corr is not None:
-        p_corr, r_corr, f1_corr = None, None, None
-        if gt_labels is not None:
-            metrics = compute_f1(labels_corr, gt_labels)
-            p_corr, r_corr, f1_corr = metrics["precision"], metrics["recall"], metrics["f1"]
-            print(f"  Correlation vs GT -> F1: {f1_corr:.3f}, Precision: {p_corr:.3f}, Recall: {r_corr:.3f}")
-        log_experiment(run_id, config, "correlation",
-                       labels_corr.max(), snr_corr,
-                       global_iou_val, n_matched,
-                       p_corr, r_corr, f1_corr)
-    if run_cp and labels_cell is not None:
-        p_cp, r_cp, f1_cp = None, None, None
-        if gt_labels is not None:
-            metrics = compute_f1(labels_cell, gt_labels)
-            p_cp, r_cp, f1_cp = metrics["precision"], metrics["recall"], metrics["f1"]
-            print(f"  Cellpose vs GT -> F1: {f1_cp:.3f}, Precision: {p_cp:.3f}, Recall: {r_cp:.3f}")
-        log_experiment(run_id, config, "cellpose",
-                       labels_cell.max(), snr_cell,
-                       global_iou_val, n_matched,
-                       p_cp, r_cp, f1_cp)
-    save_config(run_id, config, args.output_dir)
+    # Step 5: figures.
+    print("\nSTEP 5: Saving figures")
+    overlay = np.mean(stack, axis=0)
+    gt_labels = regions_to_labels(gt_regions, shape)
 
-    # Step 6: Visualisation
-    overlay_image = mean_proj_raw
+    fig, ax = plt.subplots(figsize=(8, 7))
+    plot_segmentation_overlay(overlay, gt_labels,
+                              title=f"Ground truth ({len(gt_regions)} neurons)",
+                              ax=ax)
+    _save(fig, out_dir / f"{uid}_ground_truth.png")
 
-    print("\nSTEP 6: Saving visualisations")
-    if run_corr and labels_corr is not None:
+    if labels_corr is not None:
         fig, ax = plt.subplots(figsize=(8, 7))
-        plot_segmentation_overlay(overlay_image, labels_corr,
+        plot_segmentation_overlay(overlay, labels_corr,
                                   title="Correlation method", ax=ax)
-        fig.savefig(f"{args.output_dir}/correlation.png", dpi=150, bbox_inches="tight")
-        print(f"  Saved: {args.output_dir}/correlation.png")
-        plt.close(fig)
+        _save(fig, out_dir / f"{uid}_correlation.png")
         if traces_corr is not None and traces_corr.shape[0] > 0:
-            fig = plot_traces(traces_corr, n=10,
-                              title="Correlation",
-                              save_path=f"{args.output_dir}/traces_correlation.png")
+            fig = plot_traces(traces_corr, n=10, title="Correlation",
+                              save_path=str(out_dir / f"{uid}_traces_correlation.png"))
             plt.close(fig)
 
-    if run_cp and labels_cell is not None:
+    if labels_cell is not None:
         fig, ax = plt.subplots(figsize=(8, 7))
-        plot_segmentation_overlay(overlay_image, labels_cell,
+        plot_segmentation_overlay(overlay, labels_cell,
                                   title="Cellpose method", ax=ax)
-        fig.savefig(f"{args.output_dir}/cellpose.png", dpi=150, bbox_inches="tight")
-        print(f"  Saved: {args.output_dir}/cellpose.png")
-        plt.close(fig)
+        _save(fig, out_dir / f"{uid}_cellpose.png")
         if traces_cell is not None and traces_cell.shape[0] > 0:
-            fig = plot_traces(traces_cell, n=10,
-                              title="Cellpose",
-                              save_path=f"{args.output_dir}/traces_cellpose.png")
+            fig = plot_traces(traces_cell, n=10, title="Cellpose",
+                              save_path=str(out_dir / f"{uid}_traces_cellpose.png"))
             plt.close(fig)
 
-    if run_corr and run_cp and labels_corr is not None and labels_cell is not None:
-        fig = plot_comparison(overlay_image, labels_corr, labels_cell,
+    if labels_corr is not None and labels_cell is not None:
+        fig = plot_comparison(overlay, labels_corr, labels_cell,
                               traces_corr, traces_cell,
-                              save_path=f"{args.output_dir}/comparison.png")
+                              save_path=str(out_dir / f"{uid}_comparison.png"))
         plt.close(fig)
 
-    print(f"\nDONE — Run {run_id:03d}")
-    if run_corr and labels_corr is not None:
-        print(f"  Correlation: {labels_corr.max()} neurons, SNR = {np.nanmean(snr_corr):.2f}")
-    if run_cp and labels_cell is not None:
-        print(f"  Cellpose:    {labels_cell.max()} neurons, SNR = {np.nanmean(snr_cell):.2f}")
-    print(f"  Results: {args.output_dir}/")
-    print(f"  CSV log: experiments.csv")
+    print(f"\nDONE - {uid} in {runtime:.0f} s")
+    print(f"  Output: {out_dir}")
+
+
+def _report(name: str, metrics: dict) -> None:
+    print(f"  {name} vs GT ({metrics['n_pred']} predicted, "
+          f"{metrics['n_gt']} labelled):")
+    print(f"    centroid 5px : F1 {metrics['f1_centroid']:.3f}  "
+          f"precision {metrics['precision_centroid']:.3f}  "
+          f"recall {metrics['recall_centroid']:.3f}")
+    print(f"    inclusion {metrics['inclusion']:.3f}  "
+          f"exclusion {metrics['exclusion']:.3f}")
+    print(f"    IoU 0.5      : F1 {metrics['f1_iou50']:.3f}   "
+          f"IoU 0.3: F1 {metrics['f1_iou30']:.3f}")
+
+
+def _save(fig, path) -> None:
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    print(f"  Saved: {path}")
+    plt.close(fig)
 
 
 if __name__ == "__main__":

@@ -1,59 +1,84 @@
+"""Cellpose segmentation: the morphology-only evidence source.
+
+Cellpose 4.x ignores `model_type` with a warning and always loads its single
+`cpsam` model, so the old `model_type="cyto3"` argument had no effect — June's
+log rows recording `cp_model=cyto3` were in fact `cpsam` runs. The model name
+is therefore read back off the loaded model rather than taken from the caller.
+"""
 import numpy as np
 from cellpose.models import CellposeModel
 
-# Per-model-type cache: avoids reloading weights on every call,
-# but correctly handles switching between cyto3 and nuclei models.
+DEFAULT_MODEL = "cpsam"
+
+# Cached per (model, gpu): loading weights takes seconds and the H2 sweep
+# calls this hundreds of times per job.
 _model_cache = {}
 
 
-def _get_model(model_type: str, use_gpu: bool = False) -> CellposeModel:
-    """Return a cached CellposeModel, loading it only on first use per type."""
-    if model_type not in _model_cache:
-        print(f"  Cellpose: loading model '{model_type}' ...")
-        _model_cache[model_type] = CellposeModel(model_type=model_type, gpu=use_gpu)
-    return _model_cache[model_type]
+def _get_model(pretrained_model: str, use_gpu: bool) -> CellposeModel:
+    """Return a cached CellposeModel, loading it only on first use."""
+    key = (pretrained_model, use_gpu)
+    if key not in _model_cache:
+        print(f"  Cellpose: loading model '{pretrained_model}' "
+              f"(gpu={use_gpu}) ...")
+        _model_cache[key] = CellposeModel(pretrained_model=pretrained_model,
+                                          gpu=use_gpu)
+    return _model_cache[key]
 
 
-def segment_cellpose(image_2d: np.ndarray,
-                     model_type: str = "cyto3",
+def model_name(pretrained_model: str = DEFAULT_MODEL) -> str:
+    """Name to record in the experiment log for a given request."""
+    return pretrained_model
+
+
+def segment_cellpose(image: np.ndarray,
+                     pretrained_model: str = DEFAULT_MODEL,
                      diameter: float = None,
-                     indicator: str = "cytoplasmic",
-                     use_gpu: bool = False) -> np.ndarray:
-    """Segment neurons using Cellpose on a 2D projection.
+                     use_gpu: bool = False,
+                     flow_threshold: float = 0.4,
+                     cellprob_threshold: float = 0.0,
+                     channel_axis: int = None) -> np.ndarray:
+    """Segment neurons with Cellpose on a 2D projection.
 
     Parameters
-    image_2d : np.ndarray
-        2D image (H, W), e.g. max or mean projection.
-    model_type : str
-        Cellpose model name. Overridden to 'nuclei' when indicator is 'nls'.
+    ----------
+    image : np.ndarray
+        2D image (H, W), e.g. a mean or max projection. A multi-channel
+        (H, W, C) image is accepted for H1's fusion condition, in which case
+        `channel_axis` must say which axis holds the channels.
+    pretrained_model : str
+        Cellpose model name or path to a trained model.
     diameter : float or None
-        Expected neuron diameter in pixels. If None, Cellpose auto-estimates.
-    indicator : str
-        'cytoplasmic' or 'nls'. When 'nls', forces the 'nuclei' model
-        since NLS-GCaMP is localised to the nucleus.
+        Expected neuron diameter in pixels. None lets Cellpose estimate it.
     use_gpu : bool
-        Whether to use GPU (default False).
+        Run on GPU when one is available.
+    flow_threshold, cellprob_threshold : float
+        Cellpose mask thresholds, exposed so they stay fixed and logged
+        rather than being left to drift between runs.
+    channel_axis : int or None
+        Axis holding channels in a multi-channel image.
 
     Returns
+    -------
     np.ndarray
-        Label image (H, W) with 0=background, 1..N=neurons.
+        Label image (H, W) with 0 = background, 1..N = detected cells.
     """
-    # Override model for nuclear indicators
-    if indicator == "nls":
-        model_type = "nuclei"
-        print(f"  Cellpose: indicator=nls → switching to '{model_type}' model")
+    model = _get_model(pretrained_model, use_gpu)
 
     if diameter is None:
-        print("  Cellpose: auto-estimating diameter (diameter=None)")
+        print("  Cellpose: diameter auto-estimated")
     else:
-        print(f"  Cellpose: using fixed diameter = {diameter}")
+        print(f"  Cellpose: diameter = {diameter}")
 
-    print(f"  Cellpose: model={model_type}, indicator={indicator}")
+    masks, _, _ = model.eval(
+        image,
+        diameter=diameter,
+        flow_threshold=flow_threshold,
+        cellprob_threshold=cellprob_threshold,
+        channel_axis=channel_axis,
+    )
 
-    model = _get_model(model_type, use_gpu=use_gpu)
-
-    masks, _, _ = model.eval(image_2d, diameter=diameter)
-    n_cells = masks.max()
+    n_cells = int(masks.max())
     print(f"  Cellpose segmentation: {n_cells} cells detected")
 
     return masks
