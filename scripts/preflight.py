@@ -169,7 +169,13 @@ def check_series(check, names, quick):
     return found
 
 
-def check_splits(check, found):
+def check_splits(check, found, complete):
+    """Report the splits, and require them only when checking everything.
+
+    A single-series check cannot have a held-out lab, so demanding one would
+    fail every per-series job. `complete` says whether the whole set was
+    requested, which is when the requirement is meaningful.
+    """
     print("\nSplits")
     mismatches = verify_lab_table()
     if mismatches:
@@ -183,6 +189,9 @@ def check_splits(check, found):
         labs = sorted({lab_of(s) for s in splits[key]})
         check.ok(f"{key:<9}: {len(splits[key]):>2} series, labs {labs or 'none'}")
 
+    if not complete:
+        check.ok("subset requested, so split coverage is not enforced")
+        return
     if not splits["train"]:
         check.fail("no training series available")
     if not splits["heldout"]:
@@ -201,7 +210,8 @@ def main():
     check_paths(check)
     found = check_series(check, args.series, args.quick)
     if found:
-        check_splits(check, found)
+        complete = set(args.series) >= set(LAB_BY_SERIES)
+        check_splits(check, found, complete)
 
     print("\n" + "=" * 62)
     if check.failures:

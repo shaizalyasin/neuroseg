@@ -204,3 +204,30 @@ class TestFromConfig:
     def test_rerun_is_tagged_as_such(self, tmp_path):
         args = self._apply(self._write(tmp_path))
         assert "rerun of" in args.notes
+
+
+class TestPreflightExitCodes:
+    """The job scripts run preflight with `set -e`, so a non-zero exit kills
+    the job. A single-series check has no held-out lab by construction, and
+    demanding one aborted every per-series job after 22 seconds."""
+
+    def _run(self, *extra):
+        import subprocess
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        return subprocess.run(
+            [sys.executable, str(root / "scripts" / "preflight.py"), *extra],
+            capture_output=True, text=True, cwd=root, timeout=300)
+
+    def test_single_series_succeeds(self):
+        result = self._run("--series", "02.00", "--quick")
+        assert result.returncode == 0, result.stdout[-2000:]
+
+    def test_subset_is_not_required_to_cover_the_splits(self):
+        result = self._run("--series", "02.00", "--quick")
+        assert "not enforced" in result.stdout
+
+    def test_missing_series_still_fails(self):
+        """The check must keep failing for a genuinely absent dataset."""
+        result = self._run("--series", "99.99", "--quick")
+        assert result.returncode == 1
