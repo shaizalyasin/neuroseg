@@ -37,7 +37,8 @@ def segment_cellpose(image: np.ndarray,
                      use_gpu: bool = False,
                      flow_threshold: float = 0.4,
                      cellprob_threshold: float = 0.0,
-                     channel_axis: int = None) -> np.ndarray:
+                     channel_axis: int = None,
+                     return_probability: bool = False):
     """Segment neurons with Cellpose on a 2D projection.
 
     Parameters
@@ -57,11 +58,15 @@ def segment_cellpose(image: np.ndarray,
         rather than being left to drift between runs.
     channel_axis : int or None
         Axis holding channels in a multi-channel image.
+    return_probability : bool
+        Also return the per-pixel cell probability map, for score-level
+        fusion with the correlation map.
 
     Returns
     -------
-    np.ndarray
-        Label image (H, W) with 0 = background, 1..N = detected cells.
+    np.ndarray or tuple
+        Label image (H, W) with 0 = background, 1..N = detected cells. With
+        `return_probability`, a (labels, probability) tuple instead.
     """
     model = _get_model(pretrained_model, use_gpu)
 
@@ -70,7 +75,7 @@ def segment_cellpose(image: np.ndarray,
     else:
         print(f"  Cellpose: diameter = {diameter}")
 
-    masks, _, _ = model.eval(
+    masks, flows, _ = model.eval(
         image,
         diameter=diameter,
         flow_threshold=flow_threshold,
@@ -80,5 +85,15 @@ def segment_cellpose(image: np.ndarray,
 
     n_cells = int(masks.max())
     print(f"  Cellpose segmentation: {n_cells} cells detected")
+
+    if return_probability:
+        # flows is [flow_rgb, dP, cellprob]; index 2 is the probability map.
+        probability = np.asarray(flows[2], dtype=np.float32)
+        if probability.shape != masks.shape:
+            raise ValueError(
+                f"Cell probability shape {probability.shape} does not match "
+                f"masks {masks.shape}; the Cellpose return format has changed."
+            )
+        return masks, probability
 
     return masks

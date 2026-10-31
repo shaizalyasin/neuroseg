@@ -1,0 +1,70 @@
+#!/bin/bash -l
+#SBATCH --job-name=neuroseg-all
+#SBATCH --gres=gpu:1
+#SBATCH --partition=work
+#SBATCH --time=03:00:00
+#SBATCH --export=NONE
+#SBATCH --array=0-18
+#SBATCH --output=neuroseg-all.o%A_%a
+#
+# Full-length run of every condition on every labelled series, one array task
+# per series.
+#
+#   sbatch.tinygpu jobs/run_all.sh
+#
+# An array of short jobs rather than one long job: short jobs schedule into
+# gaps far better, and one series failing does not take the rest with it.
+#
+# Each task writes only its own run directory under $NEUROSEG_OUTPUT/runs, so
+# there is no contention. experiments.csv is NOT rebuilt per task (the logger
+# skips it when SLURM_ARRAY_TASK_ID is set); aggregate once at the end:
+#
+#   python -c "from src.logger import rebuild_experiments_csv as r; r()"
+
+set -euo pipefail
+
+# All 19 labelled Neurofinder training series. 04.01 runs at 3 Hz against
+# 7-8 Hz elsewhere; it is still run, and the code tags it as excluded from
+# pooled results so it can be treated as its own condition.
+SERIES_LIST=(
+    00.00 00.01 00.02 00.03 00.04 00.05
+    00.06 00.07 00.08 00.09 00.10 00.11
+    01.00 01.01
+    02.00 02.01
+    03.00
+    04.00 04.01
+)
+
+INDEX="${SLURM_ARRAY_TASK_ID:?This script must be submitted as an array job}"
+if (( INDEX < 0 || INDEX >= ${#SERIES_LIST[@]} )); then
+    echo "Array index ${INDEX} is outside 0-$(( ${#SERIES_LIST[@]} - 1 ))" >&2
+    exit 1
+fi
+SERIES="${SERIES_LIST[$INDEX]}"
+
+module load python/3.12-conda
+
+export NEUROSEG_DATA="${WORK}/neuroseg/data"
+export NEUROSEG_OUTPUT="${WORK}/neuroseg/output"
+
+cd "${WORK}/neuroseg/code"
+
+echo "host        : $(hostname)"
+echo "job         : ${SLURM_ARRAY_JOB_ID:-none} task ${INDEX}"
+echo "series      : ${SERIES}"
+echo "commit      : $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+echo "started     : $(date --iso-8601=seconds)"
+echo
+
+python -u main.py \
+    --series "${SERIES}" \
+    --method both \
+    --fusion all \
+    --projection mean \
+    --gpu \
+    --hypothesis h1 \
+    --seed 0 \
+    --notes "full length, all conditions, array task ${INDEX}"
+
+echo
+echo "finished    : $(date --iso-8601=seconds)"

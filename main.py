@@ -20,6 +20,7 @@ from src.data_loading import load_neurofinder, frame_rate, summarise
 from src.data_preprocessing import (BACKGROUND_STAGE, DFF_WINDOW_SECONDS,
                                     motion_correct, preprocess)
 from src.evaluate import score
+from src.fuse import fuse_decision, fuse_scores, fusion_channels, projections
 from src.logger import log_run, new_uid, snr_summary
 from src.regions import labels_to_regions, regions_to_labels
 from src.segment.cellpose import DEFAULT_MODEL, segment_cellpose
@@ -65,6 +66,18 @@ def parse_args():
     parser.add_argument("--corr-threshold", type=float, default=0.15)
     parser.add_argument("--corr-min-area", type=int, default=20)
     parser.add_argument("--corr-max-area", type=int, default=500)
+    parser.add_argument("--fusion", default="none",
+                        choices=["none", "decision", "channels", "score",
+                                 "all"],
+                        help="Fusion conditions to run alongside the two "
+                             "baselines. 'decision' unions the detections, "
+                             "'channels' feeds mean/std/correlation to "
+                             "Cellpose as 3 channels, 'score' combines "
+                             "Cellpose's probability map with the correlation "
+                             "map. Needs --method both")
+    parser.add_argument("--fuse-score-weight", type=float, default=0.5,
+                        help="Weight on correlation in score-level fusion; "
+                             "0 is Cellpose alone, 1 is correlation alone")
     parser.add_argument("--cp-model", default=DEFAULT_MODEL)
     parser.add_argument("--cp-diameter", type=float, default=None)
     parser.add_argument("--gpu", action="store_true")
@@ -109,10 +122,10 @@ def main():
     # Step 2: preprocess. Order is frozen: motion, background, dF/F.
     #
     # Motion correction runs here, once, in place, so BOTH evidence paths see
-    # the same corrected data. It used to run inside preprocess, which left
-    # the projections below reading the uncorrected stack, so Cellpose was
+    # the same corrected data. Previously preprocess corrected internally and
+    # the projections were taken from the uncorrected stack, so Cellpose was
     # scored on motion-blurred images while correlation was not. Correcting in
-    # place also avoids a second full-size stack, ~8 GB at full length.
+    # place also avoids a second full-size stack (~8 GB at full length).
     print("\nSTEP 2: Preprocessing")
     if not args.no_motion_correct:
         print("Motion correction (shared by both paths) ...")
@@ -128,13 +141,18 @@ def main():
     )
     summarise(dff, "Preprocessed dF/F")
 
-    # Morphology evidence comes from the motion-corrected raw stack, not dF/F:
-    # dF/F suppresses the structure Cellpose keys on.
-    projection = (np.mean(stack, axis=0) if args.projection == "mean"
-                  else np.max(stack, axis=0))
+    # Morphology evidence comes from the raw stack, not dF/F: dF/F suppresses
+    # the structure Cellpose keys on. Computed in tiles, since std over an
+    # 8000-frame stack would otherwise allocate another full-size array.
+    proj = projections(stack)
+    projection = proj[args.projection]
 
     run_corr = args.method in ("both", "correlation")
     run_cp = args.method in ("both", "cellpose")
+    run_fusion = args.fusion != "none" and args.method == "both"
+    if args.fusion != "none" and args.method != "both":
+        print(f"  Note: --fusion {args.fusion} needs both methods; "
+              f"skipping fusion because --method is {args.method}")
 
     shared_config = {
         "hypothesis": args.hypothesis,
@@ -158,6 +176,8 @@ def main():
     # Step 3a: temporal evidence.
     labels_corr = None
     traces_corr = None
+    corr_map = None
+    cell_probability = None
     if run_corr:
         print("\nSTEP 3a: Correlation segmentation (temporal evidence)")
         corr_map = compute_correlation_map(dff)
@@ -188,12 +208,18 @@ def main():
     traces_cell = None
     if run_cp:
         print("\nSTEP 3b: Cellpose segmentation (morphological evidence)")
-        labels_cell = segment_cellpose(
+        want_probability = args.fusion in ("score", "all")
+        cellpose_output = segment_cellpose(
             projection,
             pretrained_model=args.cp_model,
             diameter=args.cp_diameter,
             use_gpu=args.gpu,
+            return_probability=want_probability,
         )
+        if want_probability:
+            labels_cell, cell_probability = cellpose_output
+        else:
+            labels_cell = cellpose_output
         pred_regions = labels_to_regions(labels_cell)
         metrics = score(gt_regions, pred_regions, shape=shape)
         if labels_cell.max() > 0:
@@ -210,7 +236,96 @@ def main():
         })
         _report("Cellpose", metrics)
 
-    # Step 4: log one row per method.
+    # Step 3c: fusion conditions. Each combines the same two evidence sources
+    # by a different mechanism, so agreement between them is a statement about
+    # the evidence rather than about one implementation.
+    labels_fused = None
+    if run_fusion and labels_corr is not None and labels_cell is not None:
+        regions_corr = labels_to_regions(labels_corr)
+        regions_cell = labels_to_regions(labels_cell)
+
+        if args.fusion in ("decision", "all"):
+            print("\nSTEP 3c: Fusion, decision level (union of detections)")
+            # Cellpose is primary so its region shapes survive, which the
+            # pixel-level inclusion and exclusion scores depend on.
+            merged, counts = fuse_decision(regions_cell, regions_corr,
+                                           shape=shape)
+            print(f"  {counts['n_primary']} cellpose + "
+                  f"{counts['n_secondary']} correlation -> {len(merged)} "
+                  f"({counts['n_added']} added, "
+                  f"{counts['n_duplicate']} duplicates dropped)")
+            metrics = score(gt_regions, merged, shape=shape)
+            metrics.update({f"fuse_{k}": v for k, v in counts.items()})
+            results["fusion_decision"] = (metrics, {
+                **shared_config,
+                "condition": "fusion_decision",
+                "method": "fusion_decision",
+                "projection": args.projection,
+                "cp_model": args.cp_model,
+                "cp_diameter": args.cp_diameter,
+            })
+            _report("Fusion (decision)", metrics)
+
+        if args.fusion in ("channels", "all"):
+            print("\nSTEP 3c: Fusion, input level (3-channel Cellpose)")
+            channels = fusion_channels(proj["mean"], proj["std"], corr_map)
+            print(f"  Channel stack: {channels.shape} "
+                  f"(mean, std, correlation)")
+            labels_fused = segment_cellpose(
+                channels,
+                pretrained_model=args.cp_model,
+                diameter=args.cp_diameter,
+                use_gpu=args.gpu,
+                channel_axis=2,
+            )
+            fused_regions = labels_to_regions(labels_fused)
+            metrics = score(gt_regions, fused_regions, shape=shape)
+            if labels_fused.max() > 0:
+                traces = trace_dff(extract_traces(stack, labels_fused),
+                                   rate_hz, args.dff_window_seconds)
+                metrics.update(snr_summary(compute_snr(traces)))
+            results["fusion_channels"] = (metrics, {
+                **shared_config,
+                "condition": "fusion_channels",
+                "method": "fusion_channels",
+                "cp_model": args.cp_model,
+                "cp_diameter": args.cp_diameter,
+            })
+            _report("Fusion (channels)", metrics)
+
+        if args.fusion in ("score", "all") and cell_probability is not None:
+            print("\nSTEP 3c: Fusion, score level "
+                  "(cell probability + correlation)")
+            combined = fuse_scores(cell_probability, corr_map,
+                                   weight=args.fuse_score_weight)
+            # Otsu rather than the correlation detector's fixed 0.15: the
+            # combined map is on an arbitrary normalised scale, so a threshold
+            # tuned for raw correlation values would not transfer.
+            labels_score = segment_correlation(
+                combined,
+                threshold=None,
+                min_area=args.corr_min_area,
+                max_area=args.corr_max_area,
+            )
+            score_regions = labels_to_regions(labels_score)
+            metrics = score(gt_regions, score_regions, shape=shape)
+            if labels_score.max() > 0:
+                traces = trace_dff(extract_traces(stack, labels_score),
+                                   rate_hz, args.dff_window_seconds)
+                metrics.update(snr_summary(compute_snr(traces)))
+            results["fusion_score"] = (metrics, {
+                **shared_config,
+                "condition": "fusion_score",
+                "method": "fusion_score",
+                "projection": args.projection,
+                "cp_model": args.cp_model,
+                "fuse_score_weight": args.fuse_score_weight,
+                "corr_min_area": args.corr_min_area,
+                "corr_max_area": args.corr_max_area,
+            })
+            _report("Fusion (score)", metrics)
+
+    # Step 4: log one row per condition.
     print("\nSTEP 4: Logging")
     runtime = time.time() - started
     for method, (metrics, config) in results.items():

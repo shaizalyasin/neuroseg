@@ -35,6 +35,11 @@ def parse_args():
                         choices=["peak_dff", "n_events", "event_rate_hz",
                                  "mean_dff"],
                         help="Activity measure to stratify by")
+    parser.add_argument("--methods", nargs=2, default=None,
+                        metavar=("A", "B"),
+                        help="The two conditions to compare, e.g. cellpose "
+                             "correlation. Defaults to the two baselines when "
+                             "present, otherwise the first two logged")
     parser.add_argument("--output-dir", default=None)
     return parser.parse_args()
 
@@ -57,14 +62,22 @@ def group_runs(records: list) -> dict:
     return groups
 
 
-def latest_paired_group(groups: dict, series: str = None):
-    """Most recent group that has exactly two methods, optionally by series."""
+def latest_group(groups: dict, series: str = None, methods: list = None):
+    """Most recent run group with at least two methods, optionally by series.
+
+    Runs now log more than two conditions (two baselines plus fusion), so a
+    group is no longer a pair. Requiring exactly two would silently fall back
+    to an older run and report numbers from the wrong one, so instead the
+    latest group is taken and `methods` selects which two to compare.
+    """
     candidates = []
     for base, by_method in groups.items():
-        if len(by_method) != 2:
+        if len(by_method) < 2:
             continue
         any_record = next(iter(by_method.values()))
         if series and any_record.get("dataset") != series:
+            continue
+        if methods and not set(methods).issubset(by_method):
             continue
         candidates.append((any_record.get("timestamp", ""), base, by_method))
     if not candidates:
@@ -121,13 +134,25 @@ def main():
         return
 
     groups = group_runs(records)
-    base, by_method = latest_paired_group(groups, args.series)
+    base, by_method = latest_group(groups, args.series, args.methods)
     if base is None:
-        print("No run with two methods and stored match lists found."
-              + (f" (series {args.series})" if args.series else ""))
+        print("No run with two or more methods and stored match lists found."
+              + (f" (series {args.series})" if args.series else "")
+              + (f" (methods {args.methods})" if args.methods else ""))
         return
 
-    methods = sorted(by_method)
+    if args.methods:
+        methods = list(args.methods)
+    elif {"cellpose", "correlation"}.issubset(by_method):
+        methods = ["cellpose", "correlation"]
+    else:
+        methods = sorted(by_method)[:2]
+
+    available = sorted(by_method)
+    if len(available) > 2:
+        print(f"Conditions logged: {', '.join(available)}")
+        print(f"Comparing        : {methods[0]} vs {methods[1]} "
+              f"(change with --methods)")
     reference = by_method[methods[0]]
     series = reference["dataset"]
     n_frames = reference.get("n_frames_loaded")

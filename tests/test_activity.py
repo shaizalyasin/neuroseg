@@ -5,6 +5,7 @@ import pytest
 
 from src.activity import (
     count_events,
+    logistic_bias,
     detection_flags,
     detection_summary,
     neuron_activity,
@@ -221,3 +222,73 @@ class TestDetectionSummary:
             detection_summary({"a": [0]}, 1)
         with pytest.raises(ValueError, match="exactly two methods"):
             detection_summary({"a": [0], "b": [0], "c": [0]}, 1)
+
+
+class TestLogisticBias:
+    """The slope is H3's statistic: steep positive for a detector that needs
+    activity, near zero for one reading only morphology."""
+
+    def test_strong_positive_bias(self):
+        rng = np.random.default_rng(0)
+        activity = rng.random(400)
+        # Strong but noisy, so the estimate stays finite.
+        detected = rng.random(400) < np.clip(activity * 1.6 - 0.3, 0.02, 0.98)
+        fit = logistic_bias(activity, detected)
+        assert fit["slope"] > 1.0
+        assert fit["converged"]
+
+    def test_perfect_separation_is_flagged(self):
+        """A clean activity threshold has no finite slope. It must report a
+        large slope and converged False rather than crash or overflow."""
+        rng = np.random.default_rng(10)
+        activity = rng.random(400)
+        fit = logistic_bias(activity, activity > 0.5)
+        assert fit["slope"] > 2.0
+        assert not fit["converged"]
+        assert np.isfinite(fit["slope"])
+
+    def test_no_bias_gives_near_zero_slope(self):
+        rng = np.random.default_rng(1)
+        activity = rng.random(2000)
+        detected = rng.random(2000) < 0.5      # independent of activity
+        fit = logistic_bias(activity, detected)
+        assert abs(fit["slope"]) < 0.3
+
+    def test_negative_bias(self):
+        rng = np.random.default_rng(2)
+        activity = rng.random(400)
+        detected = activity < 0.5
+        assert logistic_bias(activity, detected)["slope"] < -2.0
+
+    def test_slope_is_per_standard_deviation(self):
+        """Rescaling activity must not change the standardised slope."""
+        rng = np.random.default_rng(3)
+        activity = rng.random(500)
+        detected = rng.random(500) < activity
+        a = logistic_bias(activity, detected)["slope"]
+        b = logistic_bias(activity * 1000, detected)["slope"]
+        assert a == pytest.approx(b, rel=1e-6)
+
+    def test_all_detected_is_not_identifiable(self):
+        fit = logistic_bias(np.arange(10.0), np.ones(10, dtype=bool))
+        assert np.isnan(fit["slope"])
+        assert fit["detection_rate"] == 1.0
+
+    def test_none_detected_is_not_identifiable(self):
+        assert np.isnan(logistic_bias(np.arange(10.0),
+                                      np.zeros(10, dtype=bool))["slope"])
+
+    def test_constant_activity_is_not_identifiable(self):
+        detected = np.array([True, False, True, False])
+        assert np.isnan(logistic_bias(np.ones(4), detected)["slope"])
+
+    def test_length_mismatch_raises(self):
+        with pytest.raises(ValueError, match="entries"):
+            logistic_bias(np.arange(5.0), np.ones(3, dtype=bool))
+
+    def test_reports_n_and_rate(self):
+        activity = np.arange(20.0)
+        detected = activity > 9
+        fit = logistic_bias(activity, detected)
+        assert fit["n"] == 20
+        assert fit["detection_rate"] == pytest.approx(0.5)

@@ -56,6 +56,10 @@ class TestDefaults:
     def test_both_methods(self, args):
         assert args.method == "both"
 
+    def test_fusion_off_by_default(self, args):
+        """Baselines are the default run; fusion is opt-in."""
+        assert args.fusion == "none"
+
 
 class TestChoices:
 
@@ -67,6 +71,10 @@ class TestChoices:
     def test_background_stage_choices(self):
         assert set(_choices("--background-stage")) == {
             "after_dff", "before_dff", "none"}
+
+    def test_fusion_choices(self):
+        assert set(_choices("--fusion")) == {
+            "none", "decision", "channels", "score", "all"}
 
 
 def _choices(flag):

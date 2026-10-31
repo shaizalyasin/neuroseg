@@ -11,6 +11,7 @@ from the per-pixel dF/F stack: raw data here is photon-starved, so a single
 pixel's baseline is ill-defined while an ROI average is not.
 """
 import numpy as np
+from scipy.special import expit
 
 from src.regions import region_centroids
 from src.traces import extract_traces, trace_dff
@@ -280,3 +281,85 @@ def detection_summary(detections: dict, n_neurons: int) -> dict:
         "best_method": name_a if recall_a >= recall_b else name_b,
         "unreachable": neither / divisor,
     }
+
+
+def logistic_bias(activity: np.ndarray, detected: np.ndarray,
+                  standardise: bool = True) -> dict:
+    """Logistic regression of detection outcome on activity score.
+
+    The fitted slope is the activity-bias statistic: positive means a method
+    is more likely to detect more active neurons. A method reading only
+    morphology should sit near zero.
+
+    Activity is standardised by default so the slope reads as the change in
+    log-odds per standard deviation of activity, which is comparable across
+    methods and across recordings with different activity ranges.
+
+    Fitted by Newton-Raphson on the log-likelihood rather than pulling in a
+    modelling dependency; the problem is two-parameter and well conditioned.
+
+    Parameters
+    ----------
+    activity : np.ndarray
+        (N,) activity score per labelled neuron.
+    detected : np.ndarray
+        (N,) boolean, whether the method detected that neuron.
+    standardise : bool
+        Express the slope per standard deviation of activity.
+
+    Returns
+    -------
+    dict
+        'slope', 'intercept', 'n', 'detection_rate', and 'converged'.
+        Slope is NaN when it is not identifiable (all detected, or none).
+
+        Perfectly separable data -- every neuron above some activity detected
+        and every one below it missed -- has no finite maximum-likelihood
+        slope. The fit then returns a large slope with `converged` False,
+        which should be read as "bias too strong to quantify from this
+        sample", not as a failure.
+    """
+    x = np.asarray(activity, dtype=np.float64).ravel()
+    y = np.asarray(detected, dtype=np.float64).ravel()
+
+    if x.size != y.size:
+        raise ValueError(f"activity has {x.size} entries, detected has {y.size}")
+
+    result = {
+        "n": int(x.size),
+        "detection_rate": float(y.mean()) if y.size else float("nan"),
+        "slope": float("nan"),
+        "intercept": float("nan"),
+        "converged": False,
+    }
+    # With no variation in the outcome the slope is unbounded, and with no
+    # variation in activity it is undefined.
+    if x.size < 3 or len(np.unique(y)) < 2 or np.ptp(x) == 0:
+        return result
+
+    if standardise:
+        x = (x - x.mean()) / x.std()
+
+    design = np.column_stack([np.ones_like(x), x])
+    beta = np.zeros(2, dtype=np.float64)
+
+    for _ in range(100):
+        eta = design @ beta
+        # expit rather than 1/(1+exp(-eta)): the explicit form overflows for
+        # the large |eta| that separable data drives the fit towards.
+        probability = expit(eta)
+        weights = np.clip(probability * (1.0 - probability), 1e-10, None)
+        gradient = design.T @ (y - probability)
+        hessian = design.T @ (design * weights[:, None])
+        try:
+            step = np.linalg.solve(hessian, gradient)
+        except np.linalg.LinAlgError:
+            return result
+        beta = beta + step
+        if np.abs(step).max() < 1e-8:
+            result["converged"] = True
+            break
+
+    result["intercept"] = float(beta[0])
+    result["slope"] = float(beta[1])
+    return result
