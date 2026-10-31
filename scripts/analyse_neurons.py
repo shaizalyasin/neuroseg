@@ -13,10 +13,16 @@ Usage:
     python analyse_neurons.py --series 02.00
 """
 import argparse
+import sys
 import csv
 from pathlib import Path
 
 import numpy as np
+
+# Running "python scripts/<name>.py" puts this directory on sys.path, not the
+# repository root, so make the project importable regardless of how it is
+# invoked or what the working directory is.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.activity import detection_summary, neuron_activity, neuron_table
 from src.config import output_root

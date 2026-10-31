@@ -20,7 +20,7 @@
 # across the 19 recordings, and by bootstrapping over neurons within one.
 #
 # Check afterwards with:
-#   python check_determinism.py --series 02.00
+#   python scripts/check_determinism.py --series 02.00
 
 set -euo pipefail
 
@@ -39,7 +39,7 @@ echo "commit   : $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "started  : $(date --iso-8601=seconds)"
 echo
 
-python preflight.py --series "${SERIES}" --quick
+python scripts/preflight.py --series "${SERIES}" --quick
 echo
 
 for SEED in 0 1 2; do
@@ -57,4 +57,4 @@ done
 
 echo
 echo "finished : $(date --iso-8601=seconds)"
-python check_determinism.py --series "${SERIES}"
+python scripts/check_determinism.py --series "${SERIES}"

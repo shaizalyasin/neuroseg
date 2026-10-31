@@ -157,7 +157,7 @@ same numbers. Three seeds on one series demonstrates that:
 sbatch.tinygpu jobs/run_seeds.sh 02.00
 ```
 
-It finishes by running `check_determinism.py`, which compares every metric
+It finishes by running `scripts/check_determinism.py`, which compares every metric
 across the seeds and fails if any differ. See `docs/experiments.md` for why
 seed spread is not used as the error bar here.
 
@@ -200,7 +200,7 @@ Then the per-neuron tables, one series at a time:
 
 ```bash
 for s in 02.00 03.00 01.00 04.00; do
-    python -u analyse_neurons.py --series "$s"
+    python -u scripts/analyse_neurons.py --series "$s"
 done
 ```
 

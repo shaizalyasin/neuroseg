@@ -63,7 +63,7 @@ echo
 
 # Fail fast on a missing dataset or a broken environment, rather than an
 # hour into the run.
-python preflight.py --series "${SERIES}" --quick
+python scripts/preflight.py --series "${SERIES}" --quick
 echo
 
 python -u main.py \

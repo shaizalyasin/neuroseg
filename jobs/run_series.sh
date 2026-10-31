@@ -43,7 +43,7 @@ echo
 
 # Fail fast on a missing dataset or a broken environment, rather than an
 # hour into the run.
-python preflight.py --series "${SERIES}" --quick
+python scripts/preflight.py --series "${SERIES}" --quick
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 echo
 
@@ -65,4 +65,4 @@ echo
 echo "finished    : $(date --iso-8601=seconds)"
 
 # Per-neuron detection and activity table, from the run just logged.
-python -u analyse_neurons.py --series "${SERIES}"
+python -u scripts/analyse_neurons.py --series "${SERIES}"

@@ -6,7 +6,7 @@
 | [pipeline.md](pipeline.md) | Preprocessing, both detectors, the three fusion routes, memory |
 | [metrics.md](metrics.md) | Scoring, why pixel-overlap metrics are rejected, verification against the benchmark |
 | [experiments.md](experiments.md) | The experiment log, reproducing a run, and the seed question |
-| [../CLUSTER.md](../CLUSTER.md) | Running on NHR@FAU TinyGPU, start to finish |
+| [cluster.md](cluster.md) | Running on NHR@FAU TinyGPU, start to finish |
 
 ## Quick orientation
 

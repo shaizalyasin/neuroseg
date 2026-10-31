@@ -68,7 +68,7 @@ uncertainty estimate would be reporting zero.
 What is done instead:
 
 1. **The determinism is tested, not assumed.** `jobs/run_seeds.sh` runs one
-   series at seeds 0, 1 and 2, and `check_determinism.py` compares every
+   series at seeds 0, 1 and 2, and `scripts/check_determinism.py` compares every
    metric across them. Agreement is the expected result and is evidence that
    the pipeline reproduces exactly; disagreement would mean a stochastic step
    had crept in, and the check is there to catch that.

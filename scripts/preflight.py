@@ -10,6 +10,12 @@ independently an hour in.
 import argparse
 import json
 import sys
+from pathlib import Path
+
+# Running "python scripts/<name>.py" puts this directory on sys.path, not the
+# repository root, so make the project importable regardless of how it is
+# invoked or what the working directory is.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.config import data_root, experiments_root, neurofinder_path, output_root
 from src.splits import LAB_BY_SERIES, lab_of, split_by_lab, verify_lab_table

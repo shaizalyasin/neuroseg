@@ -9,7 +9,13 @@ reproducible and this is what catches it.
 """
 import argparse
 import sys
+from pathlib import Path
 from collections import defaultdict
+
+# Running "python scripts/<name>.py" puts this directory on sys.path, not the
+# repository root, so make the project importable regardless of how it is
+# invoked or what the working directory is.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.logger import load_runs
 

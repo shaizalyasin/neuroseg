@@ -153,7 +153,7 @@ for why seed spread is not used as the error bar.
 
 ```
 neuroseg/
-├── main.py                     # baseline pipeline entry point
+├── main.py                     # the pipeline: one run, one series
 ├── src/
 │   ├── config.py               # data/output roots from the environment
 │   ├── data_loading.py         # Neurofinder loader, frame rate from info.json
@@ -161,12 +161,21 @@ neuroseg/
 │   ├── regions.py              # region lists, label images, centroids
 │   ├── evaluate.py             # centroid and IoU matched scoring
 │   ├── splits.py               # lab-level splits
+│   ├── fuse.py                 # the three fusion routes
+│   ├── activity.py             # per-neuron activity and detection table
 │   ├── logger.py               # per-run config and metrics
 │   ├── traces.py               # trace extraction, SNR
 │   ├── visualize.py            # overlays and trace plots
 │   └── segment/
 │       ├── correlation.py      # temporal evidence
 │       └── cellpose.py         # morphological evidence
+├── scripts/
+│   ├── preflight.py            # check everything before queueing jobs
+│   ├── analyse_neurons.py      # per-neuron detection and activity analysis
+│   └── check_determinism.py    # verify seeds change nothing
+├── jobs/                       # SLURM scripts for the cluster
+├── experiments/                # the experiment log, tracked in git
+├── docs/
 └── tests/
 ```
 
@@ -176,11 +185,11 @@ log rows recording `cp_model=cyto3` were in fact `cpsam` runs.
 ## Checks
 
 ```bash
-python preflight.py        # datasets, packages, paths, splits
+python scripts/preflight.py        # datasets, packages, paths, splits
 python -m pytest tests     # unit tests
 ```
 
-Run `preflight.py` before submitting any cluster job; it fails loudly on a
+Run `scripts/preflight.py` before submitting any cluster job; it fails loudly on a
 missing dataset or a broken environment rather than letting every job discover
 the same problem an hour in.
 
@@ -188,7 +197,7 @@ the same problem an hour in.
 
 [docs/index.md](docs/index.md) — [data](docs/data.md),
 [pipeline](docs/pipeline.md), [metrics](docs/metrics.md),
-[experiments](docs/experiments.md), and [CLUSTER.md](CLUSTER.md) for running
+[experiments](docs/experiments.md), and [docs/cluster.md](docs/cluster.md) for running
 on NHR@FAU TinyGPU.
 
 ## References

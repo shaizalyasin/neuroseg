@@ -23,7 +23,7 @@ generalises to another recording from the same rig, not to another lab.
 Training is Svoboda (14 series); Hausser, Losonczy and Harvey are held out.
 
 `src/splits.py` holds the mapping, and `verify_lab_table()` checks it against
-every `info.json` present rather than trusting the table. `preflight.py` runs
+every `info.json` present rather than trusting the table. `scripts/preflight.py` runs
 that check before any job is submitted.
 
 ## Series that matter most
