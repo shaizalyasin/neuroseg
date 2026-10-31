@@ -10,6 +10,8 @@ import argparse
 import time
 from pathlib import Path
 
+import yaml
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -84,7 +86,78 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--hypothesis", default="baseline")
     parser.add_argument("--notes", default="")
-    return parser.parse_args()
+    parser.add_argument("--from-config", default=None, metavar="PATH",
+                        help="Re-run a logged experiment from its "
+                             "experiments/configs/config_<uid>.yaml. Every "
+                             "other flag is ignored, so the rerun is the "
+                             "logged run and not a mixture of the two")
+    args = parser.parse_args()
+    if args.from_config:
+        args = apply_config(args, args.from_config)
+    return args
+
+
+# A logged config records one condition, so the condition name is what says
+# which methods to run when reproducing it.
+CONDITION_TO_ARGS = {
+    "temporal_only": ("correlation", "none"),
+    "morphology_only": ("cellpose", "none"),
+    "fusion_decision": ("both", "decision"),
+    "fusion_channels": ("both", "channels"),
+    "fusion_score": ("both", "score"),
+}
+
+
+def apply_config(args, path):
+    """Rebuild the arguments of a logged run from its config file.
+
+    This is what makes the per-run config a reproducibility claim rather than
+    a record: the file alone is enough to run the experiment again.
+    """
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    if not isinstance(config, dict):
+        raise ValueError(f"{path} does not contain a config mapping")
+
+    condition = config.get("condition")
+    if condition not in CONDITION_TO_ARGS:
+        raise ValueError(
+            f"Config has condition {condition!r}; expected one of "
+            f"{sorted(CONDITION_TO_ARGS)}")
+    args.method, args.fusion = CONDITION_TO_ARGS[condition]
+
+    args.series = config["dataset"]
+    args.seed = int(config.get("seed", 0))
+    args.hypothesis = config.get("hypothesis", "baseline")
+
+    # A run that read every frame is not a capped run, so reproducing it must
+    # not pass a cap either.
+    loaded = config.get("n_frames_loaded")
+    total = config.get("n_frames_total")
+    args.max_frames = None if (loaded is None or loaded == total) else int(loaded)
+
+    args.no_motion_correct = not config.get("motion_correct", True)
+    args.background_stage = config.get("background_stage", args.background_stage)
+    args.dff_baseline = config.get("dff_baseline", args.dff_baseline)
+    window = config.get("dff_window_seconds")
+    if window not in (None, ""):
+        args.dff_window_seconds = float(window)
+
+    for key in ("projection", "cp_model"):
+        if config.get(key):
+            setattr(args, key, config[key])
+    for key, cast in (("cp_diameter", float), ("fuse_score_weight", float),
+                      ("corr_threshold", float), ("corr_min_area", int),
+                      ("corr_max_area", int)):
+        value = config.get(key)
+        if value not in (None, ""):
+            setattr(args, key, cast(value))
+
+    args.notes = f"rerun of {config.get('uid', path)}"
+    print(f"Reproducing {config.get('uid', path)}: series {args.series}, "
+          f"condition {condition}, seed {args.seed}, "
+          f"frames {args.max_frames or 'all'}")
+    return args
 
 
 def main():

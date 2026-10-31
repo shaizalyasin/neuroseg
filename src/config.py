@@ -24,9 +24,27 @@ def data_root() -> Path:
 
 
 def output_root() -> Path:
-    """Root directory for results. Never inside git on the cluster."""
+    """Root directory for bulk artefacts: figures, anything large.
+
+    Lives outside git, on $WORK when running on the cluster.
+    """
     value = os.environ.get(ENV_OUTPUT)
     return Path(value) if value else _REPO_ROOT / "results"
+
+
+def experiments_root() -> Path:
+    """Directory holding the experiment log, inside the repository.
+
+    The log is a deliverable, not an artefact: the experiment table and the
+    per-run configuration that reproduces each row have to be visible to
+    anyone who clones the repository. Only small text files go here, so it
+    stays in git; figures and traces go to `output_root` instead.
+
+    Deliberately not configurable by environment variable. Pointing it at
+    $WORK would put the log back outside the repository, which is the exact
+    problem this exists to avoid.
+    """
+    return _REPO_ROOT / "experiments"
 
 
 def neurofinder_path(series: str) -> Path:

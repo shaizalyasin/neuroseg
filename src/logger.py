@@ -22,9 +22,10 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from src.config import output_root
+from src.config import experiments_root, output_root
 
-RUNS_DIRNAME = "runs"
+CONFIGS_DIRNAME = "configs"
+METRICS_DIRNAME = "metrics"
 EXPERIMENTS_CSV = "experiments.csv"
 
 # Canonical column order. Keys present in runs but missing here are appended,
@@ -79,8 +80,20 @@ def git_commit() -> str:
     return ""
 
 
-def runs_dir() -> Path:
-    path = output_root() / RUNS_DIRNAME
+def configs_dir() -> Path:
+    """Per-run configuration files, one per UID, tracked in git."""
+    path = experiments_root() / CONFIGS_DIRNAME
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def metrics_dir() -> Path:
+    """Per-run metrics, one per UID, tracked in git.
+
+    These are the source of truth for experiments.csv, and each job writes
+    only its own file, so concurrent array tasks cannot collide.
+    """
+    path = experiments_root() / METRICS_DIRNAME
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -115,11 +128,8 @@ def log_run(uid: str, config: dict, metrics: dict,
     Returns
     -------
     Path
-        The run's directory.
+        The run's configuration file.
     """
-    run_dir = runs_dir() / uid
-    run_dir.mkdir(parents=True, exist_ok=True)
-
     record = {
         "uid": uid,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -129,19 +139,24 @@ def log_run(uid: str, config: dict, metrics: dict,
         **metrics,
     }
 
-    with open(run_dir / "config.yaml", "w") as f:
-        yaml.dump(config, f, default_flow_style=False, sort_keys=False)
-    with open(run_dir / "metrics.json", "w") as f:
+    # The config carries its own uid so a file on its own is enough to
+    # reproduce the run, without having to find the matching CSV row.
+    stored_config = {"uid": uid, **config}
+
+    config_path = configs_dir() / f"config_{uid}.yaml"
+    with open(config_path, "w") as f:
+        yaml.dump(stored_config, f, default_flow_style=False, sort_keys=False)
+    with open(metrics_dir() / f"{uid}.json", "w") as f:
         json.dump(_jsonable(record), f, indent=1, sort_keys=True)
 
-    print(f"  Logged run {uid} -> {run_dir}")
+    print(f"  Logged run {uid} -> {config_path}")
 
     if rebuild_csv is None:
         rebuild_csv = "SLURM_ARRAY_TASK_ID" not in os.environ
     if rebuild_csv:
         rebuild_experiments_csv()
 
-    return run_dir
+    return config_path
 
 
 def _jsonable(value):
@@ -162,7 +177,7 @@ def _jsonable(value):
 def load_runs() -> list:
     """Every logged run, oldest first."""
     records = []
-    for metrics_file in sorted(runs_dir().glob("*/metrics.json")):
+    for metrics_file in sorted(metrics_dir().glob("*.json")):
         try:
             with open(metrics_file) as f:
                 records.append(json.load(f))
@@ -179,7 +194,7 @@ def rebuild_experiments_csv(path: Path = None) -> Path:
     still writing their own run directories.
     """
     records = load_runs()
-    target = Path(path) if path else output_root() / EXPERIMENTS_CSV
+    target = Path(path) if path else experiments_root() / EXPERIMENTS_CSV
     target.parent.mkdir(parents=True, exist_ok=True)
 
     extra = sorted({

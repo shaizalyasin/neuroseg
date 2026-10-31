@@ -1,11 +1,15 @@
-# Data and outputs never go in git (PLAN.md: results to $WORK/neuroseg/output)
+# Data and bulk outputs stay out of git. Results go to $NEUROSEG_OUTPUT.
 data/
 results/
-results_old/
-experiments/
 output/
-experiments.csv
-experiments_*.csv
+
+# The experiment log is a deliverable and IS tracked:
+#   experiments/experiments.csv      one row per run
+#   experiments/configs/*.yaml       the config that reproduces each run
+#   experiments/metrics/*.json       the scores behind each row
+# Only stray artefacts under it are ignored.
+experiments/**/*.png
+experiments/**/*.npy
 
 __pycache__/
 *.py[cod]

@@ -113,3 +113,94 @@ def _build_parser():
 
 class _Stop(Exception):
     pass
+
+
+class TestFromConfig:
+    """A logged config must be enough to reproduce its run. Without this the
+    per-run config is only a record, not a reproducibility claim."""
+
+    def _write(self, tmp_path, **overrides):
+        import yaml
+        config = {
+            "uid": "20261031T171518-695813-fusion_channels",
+            "hypothesis": "h1",
+            "condition": "fusion_channels",
+            "method": "fusion_channels",
+            "dataset": "03.00",
+            "lab": "losonczy",
+            "split": "heldout",
+            "seed": 7,
+            "rate_hz": 7.5,
+            "n_frames_loaded": 8000,
+            "n_frames_total": 8000,
+            "motion_correct": True,
+            "background_stage": "after_dff",
+            "dff_baseline": "smoothed",
+            "dff_window_seconds": 4.0,
+            "cp_model": "cpsam",
+            "cp_diameter": 12.0,
+        }
+        config.update(overrides)
+        path = tmp_path / "config_test.yaml"
+        path.write_text(yaml.safe_dump(config))
+        return path
+
+    def _apply(self, path):
+        monkey = sys.argv
+        sys.argv = ["main.py", "--from-config", str(path)]
+        try:
+            return main.parse_args()
+        finally:
+            sys.argv = monkey
+
+    def test_restores_series_and_seed(self, tmp_path):
+        args = self._apply(self._write(tmp_path))
+        assert args.series == "03.00"
+        assert args.seed == 7
+
+    def test_condition_selects_the_methods(self, tmp_path):
+        args = self._apply(self._write(tmp_path))
+        assert args.method == "both"
+        assert args.fusion == "channels"
+
+    @pytest.mark.parametrize("condition,method,fusion", [
+        ("temporal_only", "correlation", "none"),
+        ("morphology_only", "cellpose", "none"),
+        ("fusion_decision", "both", "decision"),
+        ("fusion_channels", "both", "channels"),
+        ("fusion_score", "both", "score"),
+    ])
+    def test_every_condition_maps_back(self, tmp_path, condition, method, fusion):
+        args = self._apply(self._write(tmp_path, condition=condition))
+        assert (args.method, args.fusion) == (method, fusion)
+
+    def test_full_length_run_reproduces_without_a_cap(self, tmp_path):
+        """n_frames_loaded == n_frames_total means no cap was applied, so the
+        rerun must not add one."""
+        args = self._apply(self._write(tmp_path))
+        assert args.max_frames is None
+
+    def test_capped_run_reproduces_the_cap(self, tmp_path):
+        args = self._apply(self._write(tmp_path, n_frames_loaded=100))
+        assert args.max_frames == 100
+
+    def test_preprocessing_settings_restored(self, tmp_path):
+        args = self._apply(self._write(tmp_path, background_stage="none",
+                                       dff_baseline="sliding",
+                                       dff_window_seconds=2.5))
+        assert args.background_stage == "none"
+        assert args.dff_baseline == "sliding"
+        assert args.dff_window_seconds == 2.5
+
+    def test_motion_correction_flag_inverted_correctly(self, tmp_path):
+        assert not self._apply(self._write(tmp_path)).no_motion_correct
+        assert self._apply(
+            self._write(tmp_path, motion_correct=False)).no_motion_correct
+
+    def test_unknown_condition_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="expected one of"):
+            self._apply(self._write(tmp_path, condition="something_else"))
+
+    def test_rerun_is_tagged_as_such(self, tmp_path):
+        args = self._apply(self._write(tmp_path))
+        assert "rerun of" in args.notes
