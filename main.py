@@ -17,7 +17,8 @@ import numpy as np
 
 from src.config import output_root
 from src.data_loading import load_neurofinder, frame_rate, summarise
-from src.data_preprocessing import BACKGROUND_STAGE, DFF_WINDOW_SECONDS, preprocess
+from src.data_preprocessing import (BACKGROUND_STAGE, DFF_WINDOW_SECONDS,
+                                    motion_correct, preprocess)
 from src.evaluate import score
 from src.logger import log_run, new_uid, snr_summary
 from src.regions import labels_to_regions, regions_to_labels
@@ -106,19 +107,29 @@ def main():
     print(f"  Lab: {lab} | split: {split} | rate: {rate_hz} Hz")
 
     # Step 2: preprocess. Order is frozen: motion, background, dF/F.
+    #
+    # Motion correction runs here, once, in place, so BOTH evidence paths see
+    # the same corrected data. It used to run inside preprocess, which left
+    # the projections below reading the uncorrected stack, so Cellpose was
+    # scored on motion-blurred images while correlation was not. Correcting in
+    # place also avoids a second full-size stack, ~8 GB at full length.
     print("\nSTEP 2: Preprocessing")
+    if not args.no_motion_correct:
+        print("Motion correction (shared by both paths) ...")
+        stack = motion_correct(stack, in_place=True)
+
     dff = preprocess(
         stack,
         rate_hz=rate_hz,
-        do_motion_correct=not args.no_motion_correct,
+        do_motion_correct=False,
         background_stage=args.background_stage,
         baseline=args.dff_baseline,
         window_seconds=args.dff_window_seconds,
     )
     summarise(dff, "Preprocessed dF/F")
 
-    # Morphology evidence comes from the raw stack, not dF/F: dF/F suppresses
-    # the structure Cellpose keys on.
+    # Morphology evidence comes from the motion-corrected raw stack, not dF/F:
+    # dF/F suppresses the structure Cellpose keys on.
     projection = (np.mean(stack, axis=0) if args.projection == "mean"
                   else np.max(stack, axis=0))
 

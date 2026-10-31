@@ -262,3 +262,39 @@ class TestDegenerateBaselineGuard:
         result = compute_dff(stack, baseline="global")
         assert np.isfinite(result).all()
         assert np.abs(result).max() < 1e7
+
+
+class TestMotionCorrectInPlace:
+    """Both evidence paths must see the same corrected data, so main corrects
+    once in place and shares the result."""
+
+    def test_in_place_returns_the_same_array(self):
+        stack = np.random.randn(6, 16, 16).astype(np.float32)
+        assert motion_correct(stack, in_place=True) is stack
+
+    def test_not_in_place_leaves_input_alone(self):
+        rng = np.random.default_rng(0)
+        base = np.zeros((24, 24), dtype=np.float32)
+        base[8:16, 8:16] = 10.0
+        stack = np.stack([base, np.roll(base, 2, axis=0)])
+        original = stack.copy()
+        motion_correct(stack, in_place=False)
+        assert np.array_equal(stack, original)
+
+    def test_in_place_matches_copying(self):
+        base = np.zeros((24, 24), dtype=np.float32)
+        base[8:16, 8:16] = 10.0
+        stack = np.stack([base, np.roll(base, 2, axis=0),
+                          np.roll(base, -1, axis=1)])
+        copied = motion_correct(stack.copy(), in_place=False)
+        in_place = motion_correct(stack.copy(), in_place=True)
+        assert np.abs(copied - in_place).max() < 1e-5
+
+    def test_first_reference_survives_in_place(self):
+        """With reference='first' the reference must be copied before frame 0
+        is overwritten."""
+        base = np.zeros((20, 20), dtype=np.float32)
+        base[6:12, 6:12] = 8.0
+        stack = np.stack([base, np.roll(base, 3, axis=0)])
+        result = motion_correct(stack.copy(), reference="first", in_place=True)
+        assert np.abs(result[0] - base).max() < 1e-5

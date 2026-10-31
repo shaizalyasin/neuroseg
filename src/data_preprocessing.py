@@ -18,7 +18,8 @@ BACKGROUND_STAGE = "after_dff"
 EDGE_CROP_PX = 5
 
 
-def motion_correct(stack: np.ndarray, reference: str = "mean") -> np.ndarray:
+def motion_correct(stack: np.ndarray, reference: str = "mean",
+                   in_place: bool = False) -> np.ndarray:
     """Align every frame to a reference using phase cross correlation.
 
     Parameters
@@ -26,6 +27,11 @@ def motion_correct(stack: np.ndarray, reference: str = "mean") -> np.ndarray:
         Input array of shape (T, H, W).
     reference : str
         How to compute the reference image: 'mean' or 'first'.
+    in_place : bool
+        Write corrected frames back into `stack` instead of allocating a
+        second one, which at 8000 x 512 x 512 float32 saves ~8 GB. Safe
+        because the reference image is computed up front and each frame is
+        shifted into a temporary before being written back.
 
     Returns
     np.ndarray
@@ -35,11 +41,11 @@ def motion_correct(stack: np.ndarray, reference: str = "mean") -> np.ndarray:
     if reference == "mean":
         ref_image = np.mean(stack, axis=0)
     elif reference == "first":
-        ref_image = stack[0]
+        ref_image = stack[0].copy()
     else:
         raise ValueError(f"Unknown reference type: {reference}")
 
-    corrected = np.empty_like(stack)
+    corrected = stack if in_place else np.empty_like(stack)
 
     for i in tqdm(range(stack.shape[0]), desc="Motion correction"):
         # shift, error, phase_diff
