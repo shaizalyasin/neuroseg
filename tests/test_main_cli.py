@@ -206,28 +206,29 @@ class TestFromConfig:
         assert "rerun of" in args.notes
 
 
-class TestPreflightExitCodes:
+class TestPreflightSplitRequirement:
     """The job scripts run preflight with `set -e`, so a non-zero exit kills
     the job. A single-series check has no held-out lab by construction, and
-    demanding one aborted every per-series job after 22 seconds."""
+    demanding one aborted every per-series job after 22 seconds.
 
-    def _run(self, *extra):
-        import subprocess
-        from pathlib import Path
-        root = Path(__file__).resolve().parent.parent
-        return subprocess.run(
-            [sys.executable, str(root / "scripts" / "preflight.py"), *extra],
-            capture_output=True, text=True, cwd=root, timeout=300)
+    Tested against the function rather than by running the script, so the
+    result does not depend on datasets or optional packages being present.
+    """
 
-    def test_single_series_succeeds(self):
-        result = self._run("--series", "02.00", "--quick")
-        assert result.returncode == 0, result.stdout[-2000:]
+    def _check(self, complete):
+        from scripts.preflight import Check, check_splits
+        check = Check()
+        check_splits(check, ["02.00"], complete=complete)
+        return check
 
-    def test_subset_is_not_required_to_cover_the_splits(self):
-        result = self._run("--series", "02.00", "--quick")
-        assert "not enforced" in result.stdout
+    def test_subset_does_not_require_a_held_out_lab(self):
+        assert self._check(complete=False).failures == []
 
-    def test_missing_series_still_fails(self):
-        """The check must keep failing for a genuinely absent dataset."""
-        result = self._run("--series", "99.99", "--quick")
-        assert result.returncode == 1
+    def test_subset_says_so(self, capsys):
+        self._check(complete=False)
+        assert "not enforced" in capsys.readouterr().out
+
+    def test_full_set_still_requires_coverage(self):
+        """The requirement is real when the whole set is being checked."""
+        failures = self._check(complete=True).failures
+        assert any("held-out" in f for f in failures)

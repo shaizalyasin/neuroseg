@@ -9,6 +9,7 @@ independently an hour in.
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,7 +18,8 @@ from pathlib import Path
 # invoked or what the working directory is.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.config import data_root, experiments_root, neurofinder_path, output_root
+from src.config import (ENV_DATA, ENV_OUTPUT, data_root, experiments_root,
+                        neurofinder_path, output_root)
 from src.splits import LAB_BY_SERIES, lab_of, split_by_lab, verify_lab_table
 
 # Recordings vary from about 1800 to 8000 frames; 02.00 and 02.01 are the
@@ -100,11 +102,23 @@ def check_packages(check):
 
 def check_paths(check):
     print("\nPaths")
+
+    # An unset variable silently falls back to a placeholder directory inside
+    # the repository, which looks like a missing dataset rather than a missing
+    # export. Say which one is in use.
+    for variable in (ENV_DATA, ENV_OUTPUT):
+        if os.environ.get(variable):
+            check.ok(f"{variable}={os.environ[variable]}")
+        else:
+            check.warn(f"{variable} is not set, falling back to a directory "
+                       f"inside the repository. Environment variables do not "
+                       f"survive a new login; export it again.")
+
     root = data_root()
     if root.is_dir():
         check.ok(f"data root {root}")
     else:
-        check.fail(f"data root does not exist: {root} (set NEUROSEG_DATA)")
+        check.fail(f"data root does not exist: {root} (set {ENV_DATA})")
 
     out = output_root()
     try:
