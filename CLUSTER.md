@@ -138,13 +138,30 @@ About an hour per series. The stages and their share, extrapolated from a
 correlation map ~7 min, dF/F ~3 min, plus reading 8000 TIFF files. Cellpose is
 seconds on a GPU.
 
-Check the result before going further:
+Batch jobs may run up to 24 h. The 4 h limit announced at login applies to
+**interactive** jobs only, which is why the smoke test above is scoped to 1 h.
+
+Check the result before going further. The log lives in the repository, not in
+the output directory:
 
 ```bash
-column -s, -t "$NEUROSEG_OUTPUT/experiments.csv" | less -S
+column -s, -t experiments/experiments.csv | less -S
 ```
 
-## 7. All series
+## 7. Determinism check
+
+The pipeline has no stochastic component, so the same inputs must give the
+same numbers. Three seeds on one series demonstrates that:
+
+```bash
+sbatch.tinygpu jobs/run_seeds.sh 02.00
+```
+
+It finishes by running `check_determinism.py`, which compares every metric
+across the seeds and fails if any differ. See `docs/experiments.md` for why
+seed spread is not used as the error bar here.
+
+## 8. All series
 
 One array task per series, 19 tasks:
 
@@ -163,6 +180,22 @@ cd "$WORK/neuroseg/code"
 python -c "from src.logger import rebuild_experiments_csv as r; r()"
 ```
 
+The log is part of the repository, so commit it when the array finishes:
+
+```bash
+git add experiments/
+git commit -m "Add full-length results for all series"
+git push origin main
+```
+
+If git is not configured on the cluster, copy the log back and commit locally
+instead:
+
+```bash
+# from your laptop
+rsync -av tinyx:"$WORK"/neuroseg/code/experiments/ ./experiments/
+```
+
 Then the per-neuron tables, one series at a time:
 
 ```bash
@@ -171,18 +204,30 @@ for s in 02.00 03.00 01.00 04.00; do
 done
 ```
 
-## 8. Where the results are
+## 9. Where the results are
+
+The experiment log goes into the repository, because it is a deliverable:
+
+```
+experiments/
+├── experiments.csv              one row per condition per run, rebuilt from below
+├── configs/config_<uid>.yaml    everything needed to reproduce that run
+└── metrics/<uid>.json           scores, counts, per-neuron match lists
+```
+
+Bulk artefacts go to the output directory, which is not in git:
 
 ```
 $NEUROSEG_OUTPUT/
-├── experiments.csv              one row per condition per run, rebuilt from below
-├── runs/<uid>/config.yaml       everything needed to reproduce that run
-├── runs/<uid>/metrics.json      scores, counts, per-neuron match lists
 ├── <uid>_*.png                  overlays and trace plots
 └── neurons_<uid>.csv            per-neuron activity and detection table
 ```
 
-Nothing is written into the git clone. The output directory is not in git.
+Reproduce any logged run from its config alone:
+
+```bash
+python main.py --from-config experiments/configs/config_<uid>.yaml
+```
 
 To copy results back to your laptop:
 

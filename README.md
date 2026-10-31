@@ -119,19 +119,35 @@ elsewhere and is excluded from pooled results.
 python -c "from src.splits import describe_splits; print(describe_splits())"
 ```
 
-## Output
+## Experiment log
 
-Results go to `$NEUROSEG_OUTPUT`, never into git.
+Every run is logged in the repository, because the log is a deliverable:
 
-- `runs/<uid>/config.yaml` and `runs/<uid>/metrics.json` — one directory per run, the
-  source of truth. The UID is collision-free, so concurrent cluster jobs cannot
-  overwrite each other.
-- `experiments.csv` — derived from those directories, rebuilt on each local run:
+```
+experiments/
+├── experiments.csv              one row per run
+├── configs/config_<uid>.yaml    the config that reproduces that run
+└── metrics/<uid>.json           full scores, including per-neuron match lists
+```
 
-  ```bash
-  python -c "from src.logger import rebuild_experiments_csv; rebuild_experiments_csv()"
-  ```
-- `<uid>_*.png` — segmentation overlays and trace plots.
+Reproduce any logged run from its config alone:
+
+```bash
+python main.py --from-config experiments/configs/config_<uid>.yaml
+```
+
+The UID is collision-free, so concurrent cluster jobs cannot overwrite each
+other, and `experiments.csv` is derived rather than appended to:
+
+```bash
+python -c "from src.logger import rebuild_experiments_csv as r; r()"
+```
+
+Bulk artefacts — overlays, trace plots, per-neuron tables — go to
+`$NEUROSEG_OUTPUT` and stay out of git.
+
+See [docs/experiments.md](docs/experiments.md) for the column reference and
+for why seed spread is not used as the error bar.
 
 ## Project structure
 
@@ -157,11 +173,23 @@ neuroseg/
 Cellpose 4.x ignores `model_type` and always loads its single `cpsam` model, so earlier
 log rows recording `cp_model=cyto3` were in fact `cpsam` runs.
 
-## Tests
+## Checks
 
 ```bash
-python -m pytest tests
+python preflight.py        # datasets, packages, paths, splits
+python -m pytest tests     # unit tests
 ```
+
+Run `preflight.py` before submitting any cluster job; it fails loudly on a
+missing dataset or a broken environment rather than letting every job discover
+the same problem an hour in.
+
+## Documentation
+
+[docs/index.md](docs/index.md) — [data](docs/data.md),
+[pipeline](docs/pipeline.md), [metrics](docs/metrics.md),
+[experiments](docs/experiments.md), and [CLUSTER.md](CLUSTER.md) for running
+on NHR@FAU TinyGPU.
 
 ## References
 
