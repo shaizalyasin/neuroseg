@@ -16,9 +16,9 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      # Cellpose pulls in torch, which is large and only needed for the
-      # morphology detector. The test suite covers scoring, preprocessing,
-      # regions, splits and the experiment log without it.
+      # Cellpose and its torch dependency are deliberately not installed.
+      # Only the morphology detector needs them, and it imports cellpose
+      # lazily, so the whole suite runs without a multi-gigabyte download.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -26,7 +26,7 @@ jobs:
                                 imageio tqdm PyYAML pytest
 
       - name: Run tests
-        run: python -m pytest tests -q --ignore=tests/test_segment.py
+        run: python -m pytest tests -q
 
       - name: Check the experiment log is present and readable
         run: |

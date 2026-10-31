@@ -6,7 +6,6 @@ log rows recording `cp_model=cyto3` were in fact `cpsam` runs. The model name
 is therefore read back off the loaded model rather than taken from the caller.
 """
 import numpy as np
-from cellpose.models import CellposeModel
 
 DEFAULT_MODEL = "cpsam"
 
@@ -15,8 +14,16 @@ DEFAULT_MODEL = "cpsam"
 _model_cache = {}
 
 
-def _get_model(pretrained_model: str, use_gpu: bool) -> CellposeModel:
-    """Return a cached CellposeModel, loading it only on first use."""
+def _get_model(pretrained_model: str, use_gpu: bool):
+    """Return a cached CellposeModel, loading it only on first use.
+
+    Cellpose is imported here rather than at module level so that importing
+    this module, and therefore main, does not require cellpose and its torch
+    dependency. Only the morphology detector actually needs them, so the rest
+    of the pipeline and the test suite run without a multi-gigabyte install.
+    """
+    from cellpose.models import CellposeModel
+
     key = (pretrained_model, use_gpu)
     if key not in _model_cache:
         print(f"  Cellpose: loading model '{pretrained_model}' "

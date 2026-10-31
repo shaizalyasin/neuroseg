@@ -107,3 +107,26 @@ class TestSegmentCellpose:
         """Cellpose module should be importable."""
         from src.segment.cellpose import segment_cellpose
         assert callable(segment_cellpose)
+
+
+class TestCellposeIsOptional:
+    """Importing the pipeline must not require cellpose or torch.
+
+    Only the morphology detector needs them. Importing them at module level
+    meant main.py could not be imported at all without a multi-gigabyte
+    install, which broke continuous integration.
+    """
+
+    def test_module_has_no_top_level_cellpose_import(self):
+        import pathlib
+        source = pathlib.Path("src/segment/cellpose.py").read_text()
+        for line in source.splitlines():
+            if line.startswith(("import cellpose", "from cellpose")):
+                raise AssertionError(
+                    f"cellpose imported at module level: {line!r}. Import it "
+                    f"inside the function that needs it instead.")
+
+    def test_constants_available_without_loading_a_model(self):
+        from src.segment.cellpose import DEFAULT_MODEL, model_name
+        assert DEFAULT_MODEL == "cpsam"
+        assert model_name() == "cpsam"
