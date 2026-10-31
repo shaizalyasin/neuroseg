@@ -11,10 +11,11 @@
 #
 #   sbatch.tinygpu jobs/run_series.sh 02.00
 #
-# Runtime, extrapolated from a 100-frame run (all these stages are linear in
-# frame count): motion correction ~12 min, background subtraction ~21 min,
-# correlation map ~7 min, dF/F ~3 min, plus loading 8000 TIFFs. Cellpose is
-# seconds on a GPU. Budget about an hour; the 3 h limit is headroom.
+# Runtime scales with frame count. Recordings range from about 1800 frames
+# (01.01) to 8000 (02.00, 02.01); the median is near 3100. Extrapolated from a
+# 100-frame run, a 3000-frame series takes roughly 20 minutes and an
+# 8000-frame one roughly an hour. Cellpose is seconds on a GPU. The 3 h limit
+# is headroom.
 #
 # Memory: the stack is 8000 x 512 x 512 float32, about 8.4 GB. Motion
 # correction is in place and the dF/F baseline, correlation map and

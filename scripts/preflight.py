@@ -20,7 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.config import data_root, experiments_root, neurofinder_path, output_root
 from src.splits import LAB_BY_SERIES, lab_of, split_by_lab, verify_lab_table
 
-EXPECTED_FRAMES = 8000
+# Recordings vary from about 1800 to 8000 frames; 02.00 and 02.01 are the
+# longest, not typical. Only flag a recording short enough that the temporal
+# detector has little to work with.
+SHORT_RECORDING_SECONDS = 120
 
 
 def parse_args():
@@ -51,14 +54,25 @@ class Check:
 
 def check_packages(check):
     print("\nPackages")
+    # One import per package: a single combined import stops at the first
+    # missing one and hides whether the rest are installed.
+    for module, label in (("numpy", "numpy"), ("scipy", "scipy"),
+                          ("skimage", "scikit-image"), ("tifffile", "tifffile"),
+                          ("yaml", "PyYAML"), ("matplotlib", "matplotlib"),
+                          ("tqdm", "tqdm")):
+        try:
+            imported = __import__(module)
+            version = getattr(imported, "__version__", "")
+            check.ok(f"{label} {version}".strip())
+        except ImportError:
+            check.fail(f"{label} missing: pip install --user {label}")
+
     try:
-        import numpy, scipy, skimage, tifffile, yaml  # noqa: F401
         import numpy as np
-        check.ok(f"numpy {np.__version__}, scipy, scikit-image, tifffile, yaml")
         if int(np.__version__.split(".")[0]) < 2:
             check.warn(f"numpy {np.__version__} is older than the pinned 2.x")
-    except ImportError as exc:
-        check.fail(f"core package missing: {exc}")
+    except ImportError:
+        pass
 
     try:
         import cellpose
@@ -142,11 +156,15 @@ def check_series(check, names, quick):
             check.ok(detail)
         else:
             n_frames = sum(1 for _ in (path / "images").glob("*.tif*"))
-            flag = "" if n_frames >= EXPECTED_FRAMES else "  <- short recording"
             if n_frames == 0:
                 check.fail(f"{name}: no image frames")
                 continue
-            check.ok(f"{detail}  {n_frames:>5} frames{flag}")
+            duration = n_frames / rate
+            line = f"{detail}  {n_frames:>5} frames  {duration:>5.0f} s"
+            if duration < SHORT_RECORDING_SECONDS:
+                check.warn(f"{line}  <- little temporal evidence")
+            else:
+                check.ok(line)
         found.append(name)
     return found
 

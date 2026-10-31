@@ -15,6 +15,10 @@
 # An array of short jobs rather than one long job: short jobs schedule into
 # gaps far better, and one series failing does not take the rest with it.
 #
+# Runtime varies with recording length: most series are near 3000 frames and
+# take roughly 20 minutes; 02.00 and 02.01 are 8000 frames and take about an
+# hour. 66000 frames in total across the 19.
+#
 # Each task writes only its own files under experiments/configs and
 # experiments/metrics, so there is no contention. experiments.csv is NOT
 # rebuilt per task (the logger skips it when SLURM_ARRAY_TASK_ID is set);
