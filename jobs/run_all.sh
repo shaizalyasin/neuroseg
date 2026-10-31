@@ -15,11 +15,16 @@
 # An array of short jobs rather than one long job: short jobs schedule into
 # gaps far better, and one series failing does not take the rest with it.
 #
-# Each task writes only its own run directory under $NEUROSEG_OUTPUT/runs, so
-# there is no contention. experiments.csv is NOT rebuilt per task (the logger
-# skips it when SLURM_ARRAY_TASK_ID is set); aggregate once at the end:
+# Each task writes only its own files under experiments/configs and
+# experiments/metrics, so there is no contention. experiments.csv is NOT
+# rebuilt per task (the logger skips it when SLURM_ARRAY_TASK_ID is set);
+# aggregate once at the end:
 #
 #   python -c "from src.logger import rebuild_experiments_csv as r; r()"
+#
+# The log is part of the repository, so commit it when the array finishes:
+#
+#   git add experiments/ && git commit -m "Add full-length results" && git push
 
 set -euo pipefail
 
@@ -54,6 +59,11 @@ echo "job         : ${SLURM_ARRAY_JOB_ID:-none} task ${INDEX}"
 echo "series      : ${SERIES}"
 echo "commit      : $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "started     : $(date --iso-8601=seconds)"
+echo
+
+# Fail fast on a missing dataset or a broken environment, rather than an
+# hour into the run.
+python preflight.py --series "${SERIES}" --quick
 echo
 
 python -u main.py \

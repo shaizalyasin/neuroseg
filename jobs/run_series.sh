@@ -39,6 +39,11 @@ echo "commit      : $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "data root   : ${NEUROSEG_DATA}"
 echo "output root : ${NEUROSEG_OUTPUT}"
 echo "started     : $(date --iso-8601=seconds)"
+echo
+
+# Fail fast on a missing dataset or a broken environment, rather than an
+# hour into the run.
+python preflight.py --series "${SERIES}" --quick
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 echo
 
