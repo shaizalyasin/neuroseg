@@ -4,6 +4,7 @@ import json
 import imageio
 import numpy as np
 import tifffile
+from tqdm import tqdm
 
 from src.config import neurofinder_path
 from src.regions import regions_from_json
@@ -130,10 +131,17 @@ def load_neurofinder(series: str, max_frames: int = None):
         img_files = img_files[:max_frames]
     print(f"  Loading {len(img_files)} of {n_total} frames from {folder.name} ...")
 
-    stack = np.array(
-        [tifffile.imread(str(f)) for f in img_files],
-        dtype=np.float32,
-    )
+    # Read into a preallocated array rather than building a list and
+    # converting it. The list would hold every frame in its native dtype
+    # alongside the float32 result: ~3.9 GB of extra peak memory on an
+    # 8000-frame recording, for no benefit.
+    first = tifffile.imread(str(img_files[0]))
+    height, width = first.shape
+    stack = np.empty((len(img_files), height, width), dtype=np.float32)
+    stack[0] = first
+    for index, path in enumerate(tqdm(img_files[1:], desc="Reading frames"),
+                                 start=1):
+        stack[index] = tifffile.imread(str(path))
     print(f"  Stack: {stack.shape}")
 
     regions_file = folder / "regions" / "regions.json"

@@ -254,6 +254,10 @@ def main():
     if run_corr:
         print("\nSTEP 3a: Correlation segmentation (temporal evidence)")
         corr_map = compute_correlation_map(dff)
+        # The dF/F stack feeds nothing else: traces come from the raw stack
+        # and the fusion routes use corr_map. Releasing it here frees ~8 GB
+        # before Cellpose runs.
+        del dff
         labels_corr = segment_correlation(
             corr_map,
             threshold=args.corr_threshold,

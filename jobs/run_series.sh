@@ -3,6 +3,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --partition=work
 #SBATCH --time=03:00:00
+#SBATCH --mem=32G
 #SBATCH --export=NONE
 #SBATCH --output=neuroseg-one.o%j
 #
@@ -17,10 +18,11 @@
 # 8000-frame one roughly an hour. Cellpose is seconds on a GPU. The 3 h limit
 # is headroom.
 #
-# Memory: the stack is 8000 x 512 x 512 float32, about 8.4 GB. Motion
-# correction is in place and the dF/F baseline, correlation map and
-# projections are tiled, so peak is roughly the stack plus the dF/F result,
-# about 17 GB.
+# Memory: the raw stack is 8000 x 512 x 512 float32, about 7.8 GB, and the
+# dF/F stack is another 7.8 GB; both are live at once because the raw stack is
+# still needed for the projections and the per-neuron traces. Peak is about
+# 16 GB plus temporaries. A default allocation was not enough and the job was
+# OOM killed at 20.7 GiB, hence the explicit request above.
 
 set -euo pipefail
 

@@ -247,8 +247,11 @@ this cluster and is set in the scripts; it also means the job starts with a
 clean environment, so the `module load` inside the script is what makes Python
 available. Do not remove it.
 
-**Out of memory.** Peak is about 17 GB for a full series. Add `--mem=24G` to
-the job script, or run fewer array tasks at once with
+**Out of memory.** Peak is about 16 GB for a full series: the raw stack and
+the dF/F stack are both live, since the raw one is still needed for the
+projections and the traces. The job scripts request `--mem=32G`, because a
+default allocation was OOM killed at 20.7 GiB. Raise it further if a larger
+recording appears, or run fewer array tasks at once with
 `sbatch.tinygpu --array=0-18%4 jobs/run_all.sh`, which limits it to 4
 concurrent tasks.
 
