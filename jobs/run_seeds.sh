@@ -3,7 +3,6 @@
 #SBATCH --gres=gpu:1
 #SBATCH --partition=work
 #SBATCH --time=04:00:00
-#SBATCH --mem=32G
 #SBATCH --export=NONE
 #SBATCH --output=neuroseg-seeds.o%j
 #

@@ -12,6 +12,8 @@ from scipy.ndimage import gaussian_filter, shift, uniform_filter1d
 from skimage.registration import phase_cross_correlation
 from tqdm import tqdm
 
+from src.data_loading import subsample_for_stats
+
 DFF_WINDOW_SECONDS = 4.0
 BACKGROUND_SIGMA_PX = 50.0
 BACKGROUND_STAGE = "after_dff"
@@ -295,7 +297,10 @@ def compute_dff(stack, rate_hz: float = None, window_seconds: float = None,
     if clip is not None:
         np.clip(result, clip[0], clip[1], out=result)
 
-    finite = result[np.isfinite(result)]
+    # On a subsample: the boolean mask and the extracted copy together would
+    # allocate about 10 GB on a full recording, right when memory is tightest.
+    sample = subsample_for_stats(result)
+    finite = sample[np.isfinite(sample)]
     if finite.size:
         p99 = float(np.percentile(finite, 99))
         print(f"  dF/F: p1={np.percentile(finite, 1):.3f} "

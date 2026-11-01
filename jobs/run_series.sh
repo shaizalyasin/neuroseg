@@ -3,7 +3,6 @@
 #SBATCH --gres=gpu:1
 #SBATCH --partition=work
 #SBATCH --time=03:00:00
-#SBATCH --mem=32G
 #SBATCH --export=NONE
 #SBATCH --output=neuroseg-one.o%j
 #
@@ -18,11 +17,12 @@
 # 8000-frame one roughly an hour. Cellpose is seconds on a GPU. The 3 h limit
 # is headroom.
 #
-# Memory: the raw stack is 8000 x 512 x 512 float32, about 7.8 GB, and the
-# dF/F stack is another 7.8 GB; both are live at once because the raw stack is
-# still needed for the projections and the per-neuron traces. Peak is about
-# 16 GB plus temporaries. A default allocation was not enough and the job was
-# OOM killed at 20.7 GiB, hence the explicit request above.
+# Memory: TinyGPU allocates RAM per GPU and rejects --mem, so the job has to
+# fit what one GPU's share provides (about 20 GB observed). The raw stack is
+# 7.8 GB and the dF/F stack another 7.8 GB, both live at once because the raw
+# one is still needed for the projections and the traces. Summary statistics
+# are taken on subsamples rather than whole stacks, since np.percentile over a
+# full stack would allocate another 8 GB at exactly the wrong moment.
 
 set -euo pipefail
 

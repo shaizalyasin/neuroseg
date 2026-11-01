@@ -215,14 +215,42 @@ def load_huge_tiff(tiff_path: str, max_frames: int = 500) -> np.ndarray:
     return stack
 
 
+STATS_SAMPLE_LIMIT = 20_000_000
+
+
+def subsample_for_stats(data: np.ndarray,
+                        limit: int = STATS_SAMPLE_LIMIT) -> np.ndarray:
+    """A strided view of a large stack, for summary statistics only.
+
+    `np.percentile` copies and partitions its input, so taking it over a full
+    8000 x 512 x 512 stack allocates another ~8 GB — exactly when the raw and
+    dF/F stacks are both already live. Sampling whole frames keeps this a
+    view rather than a copy, and tens of millions of values give percentiles
+    far more precise than a diagnostic print needs.
+    """
+    if data.ndim == 0 or data.size <= limit:
+        return data
+
+    per_frame = max(1, data.size // data.shape[0])
+    keep_frames = max(1, limit // per_frame)
+    step = max(1, data.shape[0] // keep_frames)
+    return data[::step]
+
+
 def summarise(data: np.ndarray, name: str = "") -> None:
-    """Print a summary of a loaded array (shape, dtype, value range)."""
+    """Print a summary of a loaded array (shape, dtype, value range).
+
+    Percentiles come from a subsample; min and max are exact, since those
+    reductions stream rather than allocating.
+    """
     header = f"- {name} -" if name else "- summary -"
+    sample = subsample_for_stats(data)
     print(header)
     print(f"  shape : {data.shape}")
     print(f"  dtype : {data.dtype}")
     print(f"  min   : {data.min():.4f}")
     print(f"  max   : {data.max():.4f}")
-    p1, p99 = np.percentile(data, [1, 99])
+    p1, p99 = np.percentile(sample, [1, 99])
+    suffix = "" if sample is data else f"  (from {sample.shape[0]} frames)"
     print(f"  p1    : {p1:.4f}")
-    print(f"  p99   : {p99:.4f}")
+    print(f"  p99   : {p99:.4f}{suffix}")
