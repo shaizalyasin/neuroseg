@@ -110,6 +110,43 @@ physics requires, giving the shortest recording the highest floor (`04.01`,
 0.096) and the longest the lowest (`02.00`, 0.030). It is a valid noise floor
 and an invalid decision boundary.
 
+### Area bounds, and why they are in pixels
+
+ROIs are kept at 20-500 pixels. Expressing that physically instead was tried,
+because the recordings run from 0.8 to 1.7 pixels per micron, so one pixel
+bound accepts a four-fold range of physical cell sizes across them -- the same
+kind of transfer problem the fixed threshold had.
+
+All fourteen training recordings share one scale, 1.15 px/um, so inside the
+training set the two parameterisations are the *same filter* and the
+comparison is decided entirely on the held-out labs. There is no parameter to
+tune: the physical bounds are 20-500 px at 1.15 px/um, which is 15.1-378.1
+um2, converted to each recording's own scale. The training means are identical
+to three decimals, which is the check that the conversion is a no-op where it
+should be.
+
+It is **worse** on every held-out recording whose score we trust:
+
+| series | px/um | physical bounds | pixel F1 | physical F1 |
+| --- | --- | --- | --- | --- |
+| 01.00 | 0.8 | 10-242 px | **0.591** | 0.515 |
+| 01.01 | 0.8 | 10-242 px | **0.513** | 0.484 |
+| 04.00 | 0.8 | 10-242 px | **0.260** | 0.250 |
+| 04.01 | 1.25 | 24-591 px | **0.555** | 0.543 |
+| 03.00 | 1.7007 | 44-1094 px | 0.110 | 0.120 |
+
+Held-out mean falls from 0.406 to 0.382, or from 0.480 to 0.448 excluding
+`03.00`, whose centroid score is saturated and not used to decide this.
+
+The reason is that the area filter screens the **detector's output**, not cell
+somata. The correlation detector's spatial support is fixed in pixels -- a 5x5
+window and a temporal low-pass filter -- so its blobs have a pixel-scale floor
+unrelated to physical cell size, and scaling the filter by resolution scales it
+against the wrong quantity. This does not necessarily hold for Cellpose, whose
+diameter parameter is a genuine physical object scale.
+
+`scripts/sweep_threshold.py --physical-area` reproduces the comparison.
+
 ### Splitting merged components, and why it is off
 
 The chance-calibrated threshold also looked like it had exposed a separate
