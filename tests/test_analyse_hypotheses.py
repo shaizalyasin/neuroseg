@@ -1,0 +1,305 @@
+"""Tests for the H1 and H3 analysis.
+
+The arithmetic here is what the report's claims rest on, so each test plants
+an answer and checks the script recovers it. A bootstrap interval that is
+quietly too narrow, or a logistic slope fitted on the wrong column, would
+otherwise look like a result.
+"""
+
+import numpy as np
+import pytest
+
+from src.activity import logistic_bias
+from scripts.analyse_hypotheses import (ACTIVITY_BINS, BASELINES,
+                                        PRIMARY_FUSION, best_single,
+                                        bootstrap_ci, bootstrap_slope,
+                                        detected_methods, as_bool, columns,
+                                        latest_by_series_and_method,
+                                        paired_differences,
+                                        recall_by_activity, split_of)
+
+
+def run(series, method, f1, timestamp="2026-11-01T00:00:00+00:00"):
+    return {"dataset": series, "method": method, "f1_centroid": f1,
+            "timestamp": timestamp}
+
+
+class TestBootstrapCI:
+
+    def test_recovers_a_known_mean(self):
+        values = [0.4] * 20
+        mean, low, high = bootstrap_ci(values, n=500)
+        assert mean == pytest.approx(0.4)
+        assert low == pytest.approx(0.4)
+        assert high == pytest.approx(0.4)
+
+    def test_interval_brackets_the_mean(self):
+        rng = np.random.default_rng(0)
+        values = rng.normal(0.5, 0.1, size=40)
+        mean, low, high = bootstrap_ci(values, n=2000)
+        assert low < mean < high
+
+    def test_interval_narrows_with_more_recordings(self):
+        rng = np.random.default_rng(1)
+        small = rng.normal(0.5, 0.1, size=6)
+        large = rng.normal(0.5, 0.1, size=60)
+        _, low_s, high_s = bootstrap_ci(small, n=2000)
+        _, low_l, high_l = bootstrap_ci(large, n=2000)
+        assert (high_l - low_l) < (high_s - low_s)
+
+    def test_reproducible_for_a_given_seed(self):
+        rng = np.random.default_rng(2)
+        values = rng.normal(0.5, 0.1, size=20)
+        assert bootstrap_ci(values, n=500, seed=7) == \
+               bootstrap_ci(values, n=500, seed=7)
+
+    def test_one_value_keeps_the_mean_but_gives_no_interval(self):
+        """A zero-width interval from one recording would read as certainty."""
+        mean, low, high = bootstrap_ci([0.4], n=100)
+        assert mean == pytest.approx(0.4)
+        assert np.isnan(low) and np.isnan(high)
+
+    def test_no_values_gives_nothing(self):
+        mean, low, high = bootstrap_ci([], n=100)
+        assert np.isnan(mean) and np.isnan(low) and np.isnan(high)
+
+    def test_non_finite_values_are_dropped(self):
+        mean, _, _ = bootstrap_ci([0.4, 0.6, float("nan")], n=500)
+        assert mean == pytest.approx(0.5)
+
+
+class TestLatestRunWins:
+
+    def test_newest_run_per_series_and_method(self):
+        """Runs accumulate as the pipeline changes; only the newest counts."""
+        records = [run("02.00", "correlation", 0.441,
+                       "2026-10-28T00:00:00+00:00"),
+                   run("02.00", "correlation", 0.683,
+                       "2026-11-03T00:00:00+00:00")]
+        table = latest_by_series_and_method(records, "f1_centroid")
+        assert table["02.00"]["correlation"] == pytest.approx(0.683)
+
+    def test_methods_do_not_overwrite_each_other(self):
+        records = [run("02.00", "cellpose", 0.70),
+                   run("02.00", "correlation", 0.68)]
+        table = latest_by_series_and_method(records, "f1_centroid")
+        assert set(table["02.00"]) == {"cellpose", "correlation"}
+
+    def test_runs_missing_the_metric_are_skipped(self):
+        records = [run("02.00", "cellpose", 0.70),
+                   {"dataset": "02.01", "method": "cellpose"}]
+        table = latest_by_series_and_method(records, "f1_centroid")
+        assert "02.01" not in table
+
+    def test_blank_metric_is_skipped(self):
+        """The CSV writes an empty string where a metric does not apply."""
+        records = [run("02.00", "cellpose", "")]
+        assert latest_by_series_and_method(records, "f1_centroid") == {}
+
+    def test_unparseable_metric_is_skipped(self):
+        records = [run("02.00", "cellpose", "n/a")]
+        assert latest_by_series_and_method(records, "f1_centroid") == {}
+
+
+class TestPairing:
+
+    def test_difference_is_fusion_minus_baseline(self):
+        table = {"02.00": {PRIMARY_FUSION: 0.75, "cellpose": 0.70}}
+        diffs = paired_differences(table, ["02.00"], PRIMARY_FUSION,
+                                   "cellpose")
+        assert diffs == [pytest.approx(0.05)]
+
+    def test_recordings_missing_one_side_are_not_paired(self):
+        table = {"02.00": {PRIMARY_FUSION: 0.75, "cellpose": 0.70},
+                 "02.01": {PRIMARY_FUSION: 0.66}}
+        diffs = paired_differences(table, ["02.00", "02.01"], PRIMARY_FUSION,
+                                   "cellpose")
+        assert len(diffs) == 1
+
+    def test_best_single_takes_the_stronger_baseline(self):
+        assert best_single({"cellpose": 0.70, "correlation": 0.68}) == 0.70
+        assert best_single({"cellpose": 0.30, "correlation": 0.55}) == 0.55
+
+    def test_best_single_ignores_fusion_routes(self):
+        """Fusion must be compared against single sources, not itself."""
+        assert best_single({"cellpose": 0.40, PRIMARY_FUSION: 0.99}) == 0.40
+
+    def test_best_single_is_none_without_baselines(self):
+        assert best_single({PRIMARY_FUSION: 0.80}) is None
+
+    def test_planted_gain_is_recovered_on_every_recording(self):
+        """End to end on the quantity H1 turns on."""
+        gain = 0.05
+        table = {}
+        for index, series in enumerate(("00.00", "00.01", "01.00", "02.00")):
+            cellpose = 0.40 + 0.01 * index
+            correlation = 0.30 + 0.005 * index
+            table[series] = {
+                "cellpose": cellpose,
+                "correlation": correlation,
+                PRIMARY_FUSION: max(cellpose, correlation) + gain,
+            }
+        diffs = [table[s][PRIMARY_FUSION] - best_single(table[s])
+                 for s in table]
+        assert diffs == pytest.approx([gain] * 4)
+        mean, low, high = bootstrap_ci(diffs, n=1000)
+        assert mean == pytest.approx(gain)
+        assert low == pytest.approx(gain) and high == pytest.approx(gain)
+
+
+class TestSplitOf:
+
+    def test_training_and_heldout_labs(self):
+        assert split_of("02.00") == "train"
+        assert split_of("01.00") == "heldout"
+
+
+class TestNeuronTableParsing:
+
+    def test_methods_read_from_the_detected_columns(self):
+        rows = [{"neuron": "1", "n_events": "3",
+                 "detected_cellpose": "True",
+                 "detected_correlation": "False"}]
+        assert detected_methods(rows) == ["cellpose", "correlation"]
+
+    @pytest.mark.parametrize("text,expected",
+                             [("True", True), ("true", True), ("1", True),
+                              ("yes", True), ("False", False),
+                              ("false", False), ("0", False), ("", False)])
+    def test_boolean_spellings(self, text, expected):
+        """The table is written by csv, so flags arrive as strings."""
+        assert as_bool(text) is expected
+
+    def test_columns_reads_the_requested_measure(self):
+        rows = [{"n_events": "3", "peak_dff": "1.5",
+                 "detected_correlation": "True"},
+                {"n_events": "0", "peak_dff": "0.2",
+                 "detected_correlation": "False"}]
+        events, found = columns(rows, "n_events", "correlation")
+        peaks, _ = columns(rows, "peak_dff", "correlation")
+        assert list(events) == [3.0, 0.0]
+        assert list(peaks) == [1.5, 0.2]
+        assert list(found) == [True, False]
+
+
+def planted_tables(seed=0, n_neurons=200, n_series=3, slope=0.9):
+    """Neuron tables where correlation is activity-biased and cellpose is not."""
+    rng = np.random.default_rng(seed)
+    tables = {}
+    for index in range(n_series):
+        events = rng.poisson(4.0, size=n_neurons)
+        probability = 1.0 / (1.0 + np.exp(-(-2.0 + slope * events)))
+        rows = []
+        for i in range(n_neurons):
+            rows.append({
+                "n_events": str(events[i]),
+                "peak_dff": f"{0.5 + 0.3 * events[i]:.4f}",
+                "detected_correlation": str(rng.random() < probability[i]),
+                "detected_cellpose": str(rng.random() < 0.60),
+            })
+        tables[f"00.0{index}"] = rows
+    return tables
+
+
+class TestActivityBias:
+
+    def test_recall_rises_with_activity_for_the_temporal_detector(self):
+        tables = planted_tables()
+        pooled, edges = recall_by_activity(tables, ["correlation"], "n_events")
+        activity, found = pooled["correlation"]
+
+        lowest = activity <= edges[1]
+        highest = activity >= edges[-2]
+        assert found[lowest].mean() < found[highest].mean()
+
+    def test_recall_is_flat_for_the_morphological_detector(self):
+        tables = planted_tables()
+        pooled, edges = recall_by_activity(tables, ["cellpose"], "n_events")
+        activity, found = pooled["cellpose"]
+
+        lowest = activity <= edges[1]
+        highest = activity >= edges[-2]
+        assert abs(found[lowest].mean() - found[highest].mean()) < 0.15
+
+    def test_bin_edges_come_from_the_data(self):
+        tables = planted_tables()
+        _, edges = recall_by_activity(tables, ["correlation"], "n_events")
+        assert edges.size <= ACTIVITY_BINS + 1
+        assert np.all(np.diff(edges) > 0)
+
+    def test_pooling_covers_every_recording(self):
+        tables = planted_tables(n_series=3, n_neurons=200)
+        pooled, _ = recall_by_activity(tables, ["correlation"], "n_events")
+        assert pooled["correlation"][0].size == 600
+
+    def test_slope_interval_excludes_zero_when_bias_is_planted(self):
+        tables = planted_tables(slope=0.9)
+        pooled, _ = recall_by_activity(tables, ["correlation"], "n_events")
+        activity, found = pooled["correlation"]
+        low, high = bootstrap_slope(activity, found, n=200, seed=0)
+        assert low > 0
+
+    def test_unbiased_estimator_on_the_null(self):
+        """With no planted bias the slope must centre on zero.
+
+        Checked across seeds rather than on one: a single draw of 600 neurons
+        gives a slope with a standard error near 0.1, so one seed can land
+        either side of zero without anything being wrong.
+        """
+        slopes = []
+        for seed in range(12):
+            pooled, _ = recall_by_activity(planted_tables(seed=seed),
+                                           ["cellpose"], "n_events")
+            slopes.append(logistic_bias(*pooled["cellpose"])["slope"])
+
+        slopes = np.array(slopes)
+        assert abs(slopes.mean()) < 0.1
+        assert np.isnan(slopes).sum() == 0
+
+    def test_bias_separates_the_two_methods_by_an_order_of_magnitude(self):
+        """H3 as stated: steep for the temporal detector, flat for Cellpose."""
+        tables = planted_tables()
+        pooled, _ = recall_by_activity(tables, ["cellpose", "correlation"],
+                                       "n_events")
+        temporal = logistic_bias(*pooled["correlation"])["slope"]
+        morphological = logistic_bias(*pooled["cellpose"])["slope"]
+
+        assert temporal > 1.0
+        assert abs(morphological) < 0.3
+        assert temporal > 5 * abs(morphological)
+
+    def test_slope_is_standardised_per_standard_deviation(self):
+        """The reported slope is per SD of activity, not per event.
+
+        That is what makes it comparable across recordings whose activity
+        ranges differ. Planting 0.9 per event on Poisson(4) activity, whose
+        SD is about 2, must come back near 1.8.
+        """
+        tables = planted_tables(slope=0.9, n_neurons=4000, n_series=1)
+        pooled, _ = recall_by_activity(tables, ["correlation"], "n_events")
+        activity, found = pooled["correlation"]
+        slope = logistic_bias(activity, found)["slope"]
+        assert slope == pytest.approx(0.9 * activity.std(), rel=0.25)
+
+    def test_slope_interval_is_nan_for_too_few_neurons(self):
+        low, high = bootstrap_slope(np.array([1.0, 2.0]),
+                                    np.array([True, False]), n=100, seed=0)
+        assert np.isnan(low) and np.isnan(high)
+
+    def test_all_detected_gives_no_interval_rather_than_zero(self):
+        """An unidentifiable slope must not be reported as no bias."""
+        activity = np.arange(50, dtype=float)
+        found = np.ones(50, dtype=bool)
+        low, high = bootstrap_slope(activity, found, n=100, seed=0)
+        assert np.isnan(low) and np.isnan(high)
+
+
+class TestConstants:
+
+    def test_primary_fusion_is_the_channel_route(self):
+        """The channel route is the only one fusing evidence rather than
+        finished decisions, so it is what H1 is about."""
+        assert PRIMARY_FUSION == "fusion_channels"
+
+    def test_baselines_are_the_two_single_source_methods(self):
+        assert set(BASELINES) == {"cellpose", "correlation"}
