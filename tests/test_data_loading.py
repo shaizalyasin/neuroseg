@@ -5,7 +5,8 @@ import pytest
 import tempfile
 import os
 
-from src.data_loading import load_tif, load_data, summarise
+from src.data_loading import (area_bounds_px, load_tif, load_data,
+                              pixels_per_micron, summarise)
 
 
 class TestLoadTif:
@@ -113,3 +114,56 @@ class TestSummarise:
         assert "test_array" in captured.out
         assert "shape" in captured.out
         assert "dtype" in captured.out
+
+
+# Every training-lab recording is at this scale; the held-out ones are not.
+REFERENCE_PPM = 1.15
+
+
+class TestPixelsPerMicron:
+    def test_reads_the_field(self):
+        assert pixels_per_micron({"pixels-per-micron": 1.7007} ) == 1.7007
+
+    def test_raises_rather_than_guessing(self):
+        """A guessed scale silently changes what the area filter means."""
+        with pytest.raises(KeyError, match="pixels-per-micron"):
+            pixels_per_micron({"rate-hz": 8.0})
+
+
+class TestAreaBoundsPx:
+    def test_identity_at_the_reference_scale(self):
+        """Converting must reproduce the pixel bounds it was derived from.
+
+        The physical bounds are defined as 20-500 px at the training labs'
+        scale, so at that scale the conversion is a no-op. If this drifts,
+        the training-lab numbers stop being comparable to the pixel-bound
+        runs they are supposed to match exactly.
+        """
+        per_px = 1.0 / REFERENCE_PPM ** 2
+        bounds = area_bounds_px({"pixels-per-micron": REFERENCE_PPM},
+                                20 * per_px, 500 * per_px)
+        assert bounds == (20, 500)
+
+    def test_coarser_recordings_get_tighter_pixel_bounds(self):
+        """Fewer pixels per micron means a cell covers fewer pixels."""
+        per_px = 1.0 / REFERENCE_PPM ** 2
+        low, high = area_bounds_px({"pixels-per-micron": 0.8},
+                                   20 * per_px, 500 * per_px)
+        assert low < 20 and high < 500
+
+    def test_finer_recordings_get_wider_pixel_bounds(self):
+        per_px = 1.0 / REFERENCE_PPM ** 2
+        low, high = area_bounds_px({"pixels-per-micron": 1.7007},
+                                   20 * per_px, 500 * per_px)
+        assert low > 20 and high > 500
+
+    def test_bounds_scale_with_the_square_of_the_resolution(self):
+        """Area, not length: halving the scale quarters the pixel count."""
+        coarse = area_bounds_px({"pixels-per-micron": 1.0}, 100.0, 400.0)
+        fine = area_bounds_px({"pixels-per-micron": 2.0}, 100.0, 400.0)
+        assert fine[0] == pytest.approx(coarse[0] * 4, rel=0.01)
+        assert fine[1] == pytest.approx(coarse[1] * 4, rel=0.01)
+
+    def test_missing_scale_still_raises(self):
+        with pytest.raises(KeyError):
+            area_bounds_px({}, 15.0, 378.0)

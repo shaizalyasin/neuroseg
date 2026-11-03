@@ -182,7 +182,9 @@ python scripts/sweep_threshold.py
 ```
 
 It reports mean F1 per percentile for the training labs and the held-out labs
-separately, and picks the percentile on the **training labs only**. Set the
+separately, and picks the percentile on the **training labs only**. Add
+`--split` to reproduce the merged-component comparison in
+`docs/pipeline.md`. Set the
 value it names as `QUANTILE_PERCENTILE` in `src/segment/correlation.py`,
 commit it, and then run the full array. A test fails if the CLI default and
 that constant disagree, so the chosen value cannot silently drift.

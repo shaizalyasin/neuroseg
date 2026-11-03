@@ -23,13 +23,19 @@ import numpy as np
 # invoked or what the working directory is.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.config import neurofinder_path, output_root
+from src.config import ENV_DATA, ENV_OUTPUT, neurofinder_path, output_root
+from src.data_loading import area_bounds_px, pixels_per_micron
 from src.evaluate import score
 from src.regions import labels_to_regions, regions_from_json
 from src.segment.correlation import quantile_threshold, segment_correlation
 from src.splits import HELDOUT_LABS, TRAIN_LABS, lab_of
 
 DEFAULT_PERCENTILES = (85.0, 88.0, 90.0, 92.0, 94.0, 96.0, 98.0, 99.0)
+
+# Scale of every training-lab recording. All 14 share it, so within the
+# training set an area bound in pixels and one in square microns are the
+# same filter; converting introduces no new parameter.
+REFERENCE_PIXELS_PER_MICRON = 1.15
 
 
 def parse_args():
@@ -39,13 +45,42 @@ def parse_args():
                         default=list(DEFAULT_PERCENTILES))
     parser.add_argument("--min-area", type=int, default=20)
     parser.add_argument("--max-area", type=int, default=500)
-    parser.add_argument("--no-split", action="store_true",
-                        help="Discard oversized components instead of "
-                             "splitting them, to isolate what splitting buys")
+    parser.add_argument("--split", action="store_true",
+                        help="Split oversized components instead of "
+                             "discarding them. Off by default because it "
+                             "measured worse; the flag reproduces that "
+                             "comparison")
+    parser.add_argument("--physical-area", action="store_true",
+                        help="Treat --min-area and --max-area as pixels at "
+                             "the training labs' scale and convert them to "
+                             "each recording's own scale, so the filter means "
+                             "one physical cell size everywhere. Changes "
+                             "nothing on the training labs, which all share "
+                             "that scale")
     parser.add_argument("--maps", default=None,
                         help="Directory of saved corr_map_*.npy "
                              "(default: <output root>/maps)")
     return parser.parse_args()
+
+
+def warn_about_unset_paths():
+    """Say so when the paths are defaults rather than the ones that were used.
+
+    An unset variable falls back to a directory inside the repository, which
+    looks like "the run never happened" rather than "you are looking in the
+    wrong place". The job scripts export these themselves, so maps written by
+    a job are not where an un-exported shell goes looking for them.
+    """
+    import os
+
+    missing = [v for v in (ENV_DATA, ENV_OUTPUT) if not os.environ.get(v)]
+    for variable in missing:
+        print(f"  [warn] {variable} is not set, falling back to a directory "
+              f"inside the repository", file=sys.stderr)
+    if missing:
+        print("  [warn] export it to the path the jobs used, or pass --maps",
+              file=sys.stderr)
+        print(file=sys.stderr)
 
 
 def load_maps(directory):
@@ -59,36 +94,61 @@ def load_maps(directory):
         except FileNotFoundError:
             print(f"  skipping {series}: dataset not found", file=sys.stderr)
             continue
+        info = json.loads((neurofinder_path(series) / "info.json").read_text())
         gt = regions_from_json(json.loads(regions_file.read_text()))
-        found[series] = (np.load(path), gt)
+        found[series] = (np.load(path), gt, info)
     return found
+
+
+def series_area_bounds(args, info):
+    """Area bounds for one recording, in its own pixels."""
+    if not args.physical_area:
+        return args.min_area, args.max_area
+    per_px = 1.0 / REFERENCE_PIXELS_PER_MICRON ** 2
+    return area_bounds_px(info, args.min_area * per_px,
+                          args.max_area * per_px)
 
 
 def main():
     args = parse_args()
+    warn_about_unset_paths()
     directory = Path(args.maps) if args.maps else output_root() / "maps"
     maps = load_maps(directory)
     if not maps:
         print(f"No saved correlation maps under {directory}.\n"
-              f"They are written by main.py; run the pipeline first.",
+              f"They are written by jobs/run_maps.sh. If that has "
+              f"already run, then {ENV_OUTPUT} is pointing somewhere "
+              f"other than the directory the jobs wrote to.",
               file=sys.stderr)
         return 1
 
     print(f"{len(maps)} saved map(s) from {directory}")
-    print(f"area bounds {args.min_area}-{args.max_area} px, "
-          f"oversized components {'discarded' if args.no_split else 'split'}\n")
+    print(f"oversized components {'split' if args.split else 'discarded'}")
+    if args.physical_area:
+        per_px = 1.0 / REFERENCE_PIXELS_PER_MICRON ** 2
+        print(f"area bounds {args.min_area * per_px:.1f}-"
+              f"{args.max_area * per_px:.1f} um2, converted per recording:")
+        for series, (_, _, info) in sorted(maps.items()):
+            low, high = series_area_bounds(args, info)
+            print(f"    {series}  {pixels_per_micron(info):>6.4g} px/um  "
+                  f"{low:>4}-{high:>5} px")
+    else:
+        print(f"area bounds {args.min_area}-{args.max_area} px, "
+              f"the same pixel count on every recording")
+    print()
 
     # f1[percentile][series]
     f1 = {p: {} for p in args.percentiles}
-    for series, (corr_map, gt) in maps.items():
+    for series, (corr_map, gt, info) in maps.items():
         shape = corr_map.shape
+        min_area, max_area = series_area_bounds(args, info)
         for percentile in args.percentiles:
             threshold = float(np.percentile(corr_map[np.isfinite(corr_map)],
                                             percentile))
             labels = segment_correlation(corr_map, threshold=threshold,
-                                         min_area=args.min_area,
-                                         max_area=args.max_area,
-                                         split_oversized=not args.no_split)
+                                         min_area=min_area,
+                                         max_area=max_area,
+                                         split_oversized=args.split)
             metrics = score(gt, labels_to_regions(labels), shape=shape)
             f1[percentile][series] = metrics["f1_centroid"]
 

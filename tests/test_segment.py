@@ -241,6 +241,19 @@ class TestQuantileThreshold:
 
 
 class TestOversizedSplitting:
+    def test_splitting_is_off_by_default(self):
+        """Measured worse, so the default must stay off.
+
+        Mean F1 over the 19 series is 0.334 with oversized components
+        discarded and 0.296 with them split, worse on 15 of 19. If the
+        default flips back, the reported numbers stop matching the code.
+        """
+        import inspect
+
+        default = inspect.signature(
+            segment_correlation).parameters["split_oversized"].default
+        assert default is False
+
     def test_merged_cells_are_discarded_without_splitting(self):
         """The regression this guards against.
 

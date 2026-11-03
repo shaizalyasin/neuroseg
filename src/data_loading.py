@@ -13,7 +13,7 @@ from src.regions import regions_from_json
 def load_video(path: str) -> np.ndarray:
     """Load an AVI video file into a (T, H, W) NumPy array.
 
-    Parked for Phase 4 (lab recordings); not on the Neurofinder path.
+    Not on the Neurofinder path; kept for raw lab recordings.
 
     Parameters
     path : str
@@ -169,6 +169,36 @@ def load_neurofinder(series: str, max_frames: int = None):
     return stack, regions, info
 
 
+def pixels_per_micron(info: dict) -> float:
+    """Spatial scale from a series' info.json.
+
+    Raises rather than defaulting, for the same reason as `frame_rate`: a
+    guessed scale silently changes what the area filter means. The recordings
+    run from 0.8 to 1.7 pixels per micron, so a filter expressed in pixels
+    accepts a four-fold range of physical cell sizes across them.
+    """
+    scale = info.get("pixels-per-micron")
+    if scale is None:
+        raise KeyError(
+            "info.json has no 'pixels-per-micron'. The spatial scale must not "
+            "be guessed: it sets what the ROI area bounds mean in microns."
+        )
+    return float(scale)
+
+
+def area_bounds_px(info: dict, min_um2: float, max_um2: float) -> tuple:
+    """Physical ROI area bounds, in pixels for this recording's scale.
+
+    Returns
+    -------
+    tuple
+        (min_px, max_px), rounded to whole pixels.
+    """
+    per_px_um2 = 1.0 / (pixels_per_micron(info) ** 2)
+    return (int(round(min_um2 / per_px_um2)),
+            int(round(max_um2 / per_px_um2)))
+
+
 def frame_rate(info: dict) -> float:
     """Frame rate in Hz from a series' info.json.
 
@@ -188,7 +218,7 @@ def frame_rate(info: dict) -> float:
 def load_huge_tiff(tiff_path: str, max_frames: int = 500) -> np.ndarray:
     """Load a large TIFF file using memory mapping.
 
-    Parked for Phase 4 (heavy-motion recordings); not on the Neurofinder path.
+    Not on the Neurofinder path; kept for heavy-motion recordings.
 
     Parameters
     ----------

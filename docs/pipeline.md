@@ -82,9 +82,20 @@ components filtered by area.
 ### Choosing the threshold
 
 The threshold is a **percentile of each recording's own correlation map**
-(`--corr-threshold q92`), which keeps a fixed fraction of the field. The
+(`--corr-threshold q88`), which keeps a fixed fraction of the field. The
 percentile is chosen on the training labs by `scripts/sweep_threshold.py` and
 applied unchanged to the held-out labs.
+
+Mean centroid F1 of the temporal detector, over the 19 labelled series:
+
+| Threshold | train (14) | held-out (5) | all 19 |
+| --- | --- | --- | --- |
+| fixed `0.15` | 0.268 | 0.236 | 0.260 |
+| chance-calibrated | 0.170 | 0.022 | 0.131 |
+| percentile `q88` | **0.308** | **0.406** | **0.334** |
+
+The percentile rule is better on 17 of the 19 series than the fixed threshold
+(paired p = 0.0003), and the gain is largest on the labs it was not chosen on.
 
 Two earlier choices were tried and are kept in the experiment log, because
 they explain the design:
@@ -99,14 +110,23 @@ physics requires, giving the shortest recording the highest floor (`04.01`,
 0.096) and the longest the lowest (`02.00`, 0.030). It is a valid noise floor
 and an invalid decision boundary.
 
-Its failure also exposed a separate defect, now fixed. As the threshold falls,
-neighbouring cells merge into one component, which exceeded `max_area` and was
-discarded **whole** - so a more permissive threshold returned *fewer* ROIs
-(`01.00`: 186 regions at 0.15, 29 at 0.049). Oversized components are now
-split by watershed from the local maxima of the correlation map, which cuts
-along the dim neuropil bridge between cells instead of discarding both. A
-component with only one peak is still rejected, so splitting cannot invent
-cells.
+### Splitting merged components, and why it is off
+
+The chance-calibrated threshold also looked like it had exposed a separate
+defect. As the threshold falls, neighbouring cells merge into one component
+that exceeds `max_area` and is discarded **whole**, so a more permissive
+threshold returns *fewer* ROIs (`01.00`: 186 regions at 0.15, 29 at 0.049).
+
+Splitting such components by watershed from the correlation map's local maxima
+was implemented and measured. It is **worse**: mean F1 0.296 against 0.334,
+worse on 15 of the 19 series (paired p = 0.001). On dense fields it tiles a
+large component into cell-sized fragments rather than finding cells -- one
+component on `03.00` became 252 ROIs -- and pays for it in precision.
+
+So the ungraceful degradation was a symptom of a threshold far below the level
+neuropil reaches, not an independent defect. A percentile threshold never
+enters that regime, and the patch is unnecessary. The code is kept, tested and
+off by default, because the comparison is part of the result.
 
 Correlation maps are saved per series under `<output root>/maps/`. The map is
 the expensive part of a run and does not depend on the threshold, so threshold

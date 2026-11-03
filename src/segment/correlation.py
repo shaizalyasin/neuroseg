@@ -14,7 +14,7 @@ NULL_TILE_PX = 32
 
 # Fraction of the field left below the quantile threshold. Chosen on the
 # training labs only; see scripts/sweep_threshold.py.
-QUANTILE_PERCENTILE = 92.0
+QUANTILE_PERCENTILE = 88.0
 
 
 def compute_correlation_map(dff: np.ndarray,
@@ -254,7 +254,7 @@ def segment_correlation(corr_map: np.ndarray,
                         threshold: float = 0.15,
                         min_area: int = 20,
                         max_area: int = 500,
-                        split_oversized: bool = True) -> np.ndarray:
+                        split_oversized: bool = False) -> np.ndarray:
     """Threshold a correlation map and label connected components as ROIs.
 
     Parameters
@@ -269,9 +269,19 @@ def segment_correlation(corr_map: np.ndarray,
         Maximum ROI area in pixels.
     split_oversized : bool
         Try to split components above `max_area` instead of discarding them.
-        Without this the method degrades ungracefully: as the threshold falls,
-        neighbouring neurons merge into one component, which is then rejected
-        whole, so a more permissive threshold returns *fewer* ROIs.
+        **Off by default, because it measured worse**: mean F1 across the 19
+        series is 0.334 without it and 0.296 with, and it is worse on 15 of
+        the 19 (paired p = 0.001). On dense fields it tiles a large component
+        into cell-sized fragments rather than finding cells -- one component
+        on 03.00 became 252 ROIs -- which costs precision.
+
+        It was added to fix ungraceful degradation: as the threshold falls,
+        neighbouring neurons merge into one component that is then rejected
+        whole, so a more permissive threshold returns *fewer* ROIs. That
+        turned out to be a symptom of a threshold far below the level
+        neuropil reaches, not an independent defect. A percentile threshold
+        never enters that regime, so the patch is unnecessary. Kept, tested
+        and off, because the comparison is part of the result.
 
     Returns
     -------
