@@ -4,7 +4,7 @@
 #SBATCH --partition=work
 #SBATCH --time=04:00:00
 #SBATCH --export=NONE
-#SBATCH --output=neuroseg-seeds.o%j
+#SBATCH --output=logs/%x-%j.out
 #
 # Determinism experiment: the same series and conditions at three seeds.
 #

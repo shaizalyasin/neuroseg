@@ -4,7 +4,7 @@
 #SBATCH --partition=work
 #SBATCH --time=03:00:00
 #SBATCH --export=NONE
-#SBATCH --output=neuroseg-one.o%j
+#SBATCH --output=logs/%x-%j.out
 #
 # Full-length run of every condition on ONE series. Use this first, as a dry
 # run, before submitting the array over all series.

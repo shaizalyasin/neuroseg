@@ -5,7 +5,7 @@
 #SBATCH --time=03:00:00
 #SBATCH --export=NONE
 #SBATCH --array=0-18
-#SBATCH --output=neuroseg-all.o%A_%a
+#SBATCH --output=logs/%x-%A_%a.out
 #
 # Full-length run of every condition on every labelled series, one array task
 # per series.
@@ -82,3 +82,8 @@ python -u main.py \
 
 echo
 echo "finished    : $(date --iso-8601=seconds)"
+
+# Per-neuron detection and activity table, from the run just logged. Needed
+# for the activity-bias analysis, which has to cover every series rather than
+# only the ones run through run_series.sh.
+python -u scripts/analyse_neurons.py --series "${SERIES}"

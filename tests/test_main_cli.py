@@ -232,3 +232,49 @@ class TestPreflightSplitRequirement:
         """The requirement is real when the whole set is being checked."""
         failures = self._check(complete=True).failures
         assert any("held-out" in f for f in failures)
+
+
+class TestCellposeWeightsCheck:
+    """Compute nodes have no internet, so Cellpose cannot download its
+    weights: a job runs all the way through preprocessing and then dies with
+    "Network is unreachable". Preflight has to catch that beforehand."""
+
+    def test_fails_when_weights_are_absent(self, tmp_path, monkeypatch):
+        from pathlib import Path
+        from scripts.preflight import Check, check_cellpose_weights
+
+        monkeypatch.delenv("CELLPOSE_LOCAL_MODELS_PATH", raising=False)
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+
+        check = Check()
+        check_cellpose_weights(check)
+        assert len(check.failures) == 1
+        assert "download them on a login node" in check.failures[0]
+
+    def test_passes_when_weights_are_present(self, tmp_path, monkeypatch):
+        from pathlib import Path
+        from scripts.preflight import Check, check_cellpose_weights
+
+        monkeypatch.delenv("CELLPOSE_LOCAL_MODELS_PATH", raising=False)
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+        models = tmp_path / ".cellpose" / "models"
+        models.mkdir(parents=True)
+        (models / "cpsam").write_bytes(b"x" * 1024)
+
+        check = Check()
+        check_cellpose_weights(check)
+        assert check.failures == []
+
+    def test_honours_the_custom_models_path(self, tmp_path, monkeypatch):
+        from pathlib import Path
+        from scripts.preflight import Check, check_cellpose_weights
+
+        custom = tmp_path / "elsewhere"
+        custom.mkdir()
+        (custom / "cpsam").write_bytes(b"x" * 1024)
+        monkeypatch.setenv("CELLPOSE_LOCAL_MODELS_PATH", str(custom))
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+
+        check = Check()
+        check_cellpose_weights(check)
+        assert check.failures == []

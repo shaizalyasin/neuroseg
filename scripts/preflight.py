@@ -27,6 +27,9 @@ from src.splits import LAB_BY_SERIES, lab_of, split_by_lab, verify_lab_table
 # detector has little to work with.
 SHORT_RECORDING_SECONDS = 120
 
+# Checked for on disk: compute nodes cannot download it.
+DEFAULT_CELLPOSE_MODEL = "cpsam"
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Pre-run environment check")
@@ -98,6 +101,37 @@ def check_packages(check):
                    "and it cannot run under numpy 2")
     except ImportError:
         check.ok("neurofinder package absent, as expected (scoring is built in)")
+
+    check_cellpose_weights(check)
+
+
+def check_cellpose_weights(check):
+    """The model weights must already be on disk before a job starts.
+
+    Compute nodes have no internet access, so Cellpose cannot fetch them:
+    a job gets all the way through preprocessing and then dies with
+    "Network is unreachable", wasting the whole run. Downloading once on a
+    login node fixes it permanently.
+    """
+    from pathlib import Path
+
+    custom = os.environ.get("CELLPOSE_LOCAL_MODELS_PATH")
+    search = [Path(custom)] if custom else []
+    search.append(Path.home() / ".cellpose" / "models")
+
+    for directory in search:
+        weights = directory / DEFAULT_CELLPOSE_MODEL
+        if weights.is_file():
+            size_gb = weights.stat().st_size / 2 ** 30
+            check.ok(f"cellpose weights present ({size_gb:.1f} GB) at {weights}")
+            return
+
+    check.fail(
+        f"cellpose weights '{DEFAULT_CELLPOSE_MODEL}' not found in "
+        f"{', '.join(str(d) for d in search)}. Compute nodes have no internet, "
+        f"so download them on a login node first:\n"
+        f"           python -c \"from cellpose.models import CellposeModel; "
+        f"CellposeModel(pretrained_model='{DEFAULT_CELLPOSE_MODEL}', gpu=False)\"")
 
 
 def check_paths(check):

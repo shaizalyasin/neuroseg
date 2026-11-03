@@ -130,3 +130,67 @@ class TestCellposeIsOptional:
         from src.segment.cellpose import DEFAULT_MODEL, model_name
         assert DEFAULT_MODEL == "cpsam"
         assert model_name() == "cpsam"
+
+
+class TestNullThreshold:
+    """A fixed correlation threshold cannot transfer between recordings: 0.15
+    is roughly the chance level for a 400-frame recording, and the benchmark
+    runs from 1825 to 8000 frames. Calibrating against each recording's own
+    chance level is what makes the detector comparable across them."""
+
+    def _field(self, T, amplitude, seed=0, size=64):
+        from scipy.ndimage import gaussian_filter1d
+        rng = np.random.default_rng(seed)
+        dff = rng.standard_normal((T, size, size)).astype(np.float32)
+        if amplitude:
+            signal = gaussian_filter1d(
+                rng.standard_normal(T).astype(np.float32), sigma=5)
+            signal /= signal.std()
+            dff[:, 20:31, 20:31] += signal[:, None, None] * amplitude
+        return dff
+
+    def test_threshold_falls_with_more_timepoints(self):
+        """Chance correlation scales as 1/sqrt(T), so a longer recording must
+        get a lower threshold -- that is the whole point."""
+        from src.segment.correlation import null_threshold
+        short = null_threshold(self._field(200, 0), tile=32)
+        long = null_threshold(self._field(1600, 0), tile=32)
+        assert short > long
+
+    def test_no_signal_yields_no_regions(self):
+        """Otsu invents regions on a noise field; this must not."""
+        from src.segment.correlation import (compute_correlation_map,
+                                             null_threshold, segment_correlation)
+        dff = self._field(600, 0)
+        threshold = null_threshold(dff, tile=32)
+        labels = segment_correlation(compute_correlation_map(dff, tile=1024),
+                                     threshold=threshold,
+                                     min_area=20, max_area=500)
+        assert labels.max() == 0
+
+    def test_weak_signal_is_still_found(self):
+        from src.segment.correlation import (compute_correlation_map,
+                                             null_threshold, segment_correlation)
+        dff = self._field(600, amplitude=0.25)
+        threshold = null_threshold(dff, tile=32)
+        labels = segment_correlation(compute_correlation_map(dff, tile=1024),
+                                     threshold=threshold,
+                                     min_area=20, max_area=500)
+        assert labels.max() >= 1
+
+    def test_reproducible_for_a_given_seed(self):
+        from src.segment.correlation import null_threshold
+        dff = self._field(400, amplitude=0.5)
+        assert null_threshold(dff, seed=3, tile=32) == null_threshold(
+            dff, seed=3, tile=32)
+
+    def test_time_shift_destroys_real_correlation(self):
+        """The null must actually remove the planted signal, or the threshold
+        it produces would be contaminated by it."""
+        from src.segment.correlation import compute_correlation_map
+        dff = self._field(600, amplitude=2.0)
+        real = compute_correlation_map(dff, tile=1024)
+        null = compute_correlation_map(
+            dff, tile=32, time_shift_rng=np.random.default_rng(0))
+        assert real[20:31, 20:31].mean() > 0.3
+        assert null[20:31, 20:31].mean() < 0.1

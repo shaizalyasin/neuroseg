@@ -1,0 +1,1 @@
+# Keep this directory in git; SLURM cannot create its own output directory.

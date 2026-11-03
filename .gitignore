@@ -11,6 +11,10 @@ output/
 experiments/**/*.png
 experiments/**/*.npy
 
+# SLURM job output. The directory is tracked so SLURM can write into it.
+logs/*
+!logs/.gitkeep
+
 __pycache__/
 *.py[cod]
 venv/

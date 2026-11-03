@@ -26,7 +26,8 @@ from src.fuse import fuse_decision, fuse_scores, fusion_channels, projections
 from src.logger import log_run, new_uid, snr_summary
 from src.regions import labels_to_regions, regions_to_labels
 from src.segment.cellpose import DEFAULT_MODEL, segment_cellpose
-from src.segment.correlation import compute_correlation_map, segment_correlation
+from src.segment.correlation import (compute_correlation_map, null_threshold,
+                                     segment_correlation)
 from src.splits import lab_of, split_by_lab
 from src.traces import compute_snr, extract_traces, trace_dff
 from src.visualize import plot_comparison, plot_segmentation_overlay, plot_traces
@@ -65,7 +66,13 @@ def parse_args():
                         help="Sliding baseline window in SECONDS, converted "
                              "using the recording's rate from info.json. "
                              "Ignored by the global baseline")
-    parser.add_argument("--corr-threshold", type=float, default=0.15)
+    parser.add_argument("--corr-threshold", default="null",
+                        help="Correlation threshold: a number, or 'null' to "
+                             "calibrate against the correlation this "
+                             "recording reaches by chance, or 'otsu'. A fixed "
+                             "number does not transfer: 0.15 is the chance "
+                             "level for a ~400 frame recording, and these run "
+                             "from 1825 to 8000 frames")
     parser.add_argument("--corr-min-area", type=int, default=20)
     parser.add_argument("--corr-max-area", type=int, default=500)
     parser.add_argument("--fusion", default="none",
@@ -146,9 +153,13 @@ def apply_config(args, path):
     for key in ("projection", "cp_model"):
         if config.get(key):
             setattr(args, key, config[key])
+    # corr_threshold is logged as the number actually used, so reproducing a
+    # run reuses that exact value rather than recalibrating.
+    if config.get("corr_threshold") not in (None, ""):
+        args.corr_threshold = str(config["corr_threshold"])
+
     for key, cast in (("cp_diameter", float), ("fuse_score_weight", float),
-                      ("corr_threshold", float), ("corr_min_area", int),
-                      ("corr_max_area", int)):
+                      ("corr_min_area", int), ("corr_max_area", int)):
         value = config.get(key)
         if value not in (None, ""):
             setattr(args, key, cast(value))
@@ -253,6 +264,13 @@ def main():
     cell_probability = None
     if run_corr:
         print("\nSTEP 3a: Correlation segmentation (temporal evidence)")
+        if args.corr_threshold == "null":
+            corr_threshold = null_threshold(dff, seed=args.seed)
+        elif args.corr_threshold == "otsu":
+            corr_threshold = None
+        else:
+            corr_threshold = float(args.corr_threshold)
+
         corr_map = compute_correlation_map(dff)
         # The dF/F stack feeds nothing else: traces come from the raw stack
         # and the fusion routes use corr_map. Releasing it here frees ~8 GB
@@ -260,7 +278,7 @@ def main():
         del dff
         labels_corr = segment_correlation(
             corr_map,
-            threshold=args.corr_threshold,
+            threshold=corr_threshold,
             min_area=args.corr_min_area,
             max_area=args.corr_max_area,
         )
@@ -274,7 +292,9 @@ def main():
             **shared_config,
             "condition": "temporal_only",
             "method": "correlation",
-            "corr_threshold": args.corr_threshold,
+            "corr_threshold": (corr_threshold if corr_threshold is not None
+                               else "otsu"),
+            "corr_threshold_mode": args.corr_threshold,
             "corr_min_area": args.corr_min_area,
             "corr_max_area": args.corr_max_area,
         })
