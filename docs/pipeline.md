@@ -79,6 +79,39 @@ a 5×5 window, after a temporal low-pass filter. Neuron bodies appear as bright
 blobs because their pixels fluctuate together. Thresholded, then connected
 components filtered by area.
 
+### Choosing the threshold
+
+The threshold is a **percentile of each recording's own correlation map**
+(`--corr-threshold q92`), which keeps a fixed fraction of the field. The
+percentile is chosen on the training labs by `scripts/sweep_threshold.py` and
+applied unchanged to the held-out labs.
+
+Two earlier choices were tried and are kept in the experiment log, because
+they explain the design:
+
+| Threshold | Problem |
+| --- | --- |
+| fixed `0.15` | Cannot transfer. Recordings differ roughly tenfold in dF/F scale, so one value found 606 candidate regions on one recording and 4 on another, and 0 surviving regions on `04.01`. |
+| chance-calibrated (`null`) | Answers the wrong question. Circularly shifting each pixel in time measures the correlation a recording reaches **by chance**, which is near zero, while neuropil, vessels and brightness drift are correlated far above chance. Thresholding there keeps most of the image. |
+
+The chance calibration was not miscomputed: it ordered the recordings as
+physics requires, giving the shortest recording the highest floor (`04.01`,
+0.096) and the longest the lowest (`02.00`, 0.030). It is a valid noise floor
+and an invalid decision boundary.
+
+Its failure also exposed a separate defect, now fixed. As the threshold falls,
+neighbouring cells merge into one component, which exceeded `max_area` and was
+discarded **whole** - so a more permissive threshold returned *fewer* ROIs
+(`01.00`: 186 regions at 0.15, 29 at 0.049). Oversized components are now
+split by watershed from the local maxima of the correlation map, which cuts
+along the dim neuropil bridge between cells instead of discarding both. A
+component with only one peak is still rejected, so splitting cannot invent
+cells.
+
+Correlation maps are saved per series under `<output root>/maps/`. The map is
+the expensive part of a run and does not depend on the threshold, so threshold
+questions are answered offline by `scripts/sweep_threshold.py` with no GPU.
+
 **Morphological.** Cellpose on a projection of the motion-corrected raw stack.
 The mean projection is the default rather than the maximum: a maximum
 projection brightens active cells, which would make the morphology channel
@@ -109,5 +142,5 @@ centres with little pixel overlap when one is much larger, and can overlap
 substantially with centres further apart.
 
 Score-level fusion thresholds the combined map with Otsu rather than the
-temporal detector's fixed threshold, since the combined map sits on an
-arbitrary normalised scale.
+temporal detector's threshold, since the combined map sits on an arbitrary
+normalised scale.

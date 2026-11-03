@@ -56,6 +56,26 @@ class TestDefaults:
     def test_both_methods(self, args):
         assert args.method == "both"
 
+    def test_corr_threshold_default_matches_the_module_constant(self, args):
+        """The CLI default must track the chosen percentile.
+
+        The percentile is picked on the training labs by
+        scripts/sweep_threshold.py and recorded as QUANTILE_PERCENTILE. If the
+        CLI default drifts from it, runs quietly use a threshold nobody chose.
+        """
+        from src.segment.correlation import QUANTILE_PERCENTILE
+
+        assert args.corr_threshold == f"q{QUANTILE_PERCENTILE:g}"
+
+    def test_corr_threshold_default_is_a_quantile_not_an_absolute_value(self, args):
+        """An absolute default cannot transfer between recordings.
+
+        0.15 was the chance level for a ~400 frame recording and a strong
+        signal in an 8000 frame one, so one number cannot serve both.
+        """
+        assert args.corr_threshold.startswith("q")
+        float(args.corr_threshold[1:])
+
     def test_fusion_off_by_default(self, args):
         """Baselines are the default run; fusion is opt-in."""
         assert args.fusion == "none"

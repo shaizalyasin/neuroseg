@@ -130,7 +130,7 @@ if they are not cached. Let that happen here, not inside a batch job.
 cd "$WORK/neuroseg/code"
 sbatch.tinygpu jobs/run_series.sh 02.00
 squeue.tinygpu                      # watch the queue
-tail -f neuroseg-one.o<jobid>       # follow the output
+tail -f logs/neuroseg-one-<jobid>.out
 ```
 
 About an hour per series. The stages and their share, extrapolated from a
@@ -161,7 +161,33 @@ It finishes by running `scripts/check_determinism.py`, which compares every metr
 across the seeds and fails if any differ. See `docs/experiments.md` for why
 seed spread is not used as the error bar here.
 
-## 8. All series
+## 8. Correlation maps and the threshold sweep
+
+Do this before the full run. The correlation map is the expensive part of a
+run and does not depend on the detection threshold, so it is computed once and
+saved; the threshold is then chosen offline instead of by resubmitting the
+whole array per value tried.
+
+```bash
+sbatch.tinygpu jobs/run_maps.sh
+squeue.tinygpu
+```
+
+Cheaper than the full array: Cellpose and the fusion routes are skipped. When
+it finishes, the maps are under `$NEUROSEG_OUTPUT/maps`, and the sweep needs
+no GPU, so it runs on the login node in seconds:
+
+```bash
+python scripts/sweep_threshold.py
+```
+
+It reports mean F1 per percentile for the training labs and the held-out labs
+separately, and picks the percentile on the **training labs only**. Set the
+value it names as `QUANTILE_PERCENTILE` in `src/segment/correlation.py`,
+commit it, and then run the full array. A test fails if the CLI default and
+that constant disagree, so the chosen value cannot silently drift.
+
+## 9. All series
 
 One array task per series, 19 tasks:
 
@@ -204,7 +230,7 @@ for s in 02.00 03.00 01.00 04.00; do
 done
 ```
 
-## 9. Where the results are
+## 10. Where the results are
 
 The experiment log goes into the repository, because it is a deliverable:
 
@@ -264,5 +290,8 @@ quickest to schedule. `a100` is the busiest. Keep jobs short rather than
 batching everything into one long job.
 
 **A series fails but others succeed.** Each array task is independent. Find
-the failed index in `neurofinder-all.o<arrayid>_<task>` and resubmit just
+the failed index in `logs/neuroseg-all-<arrayid>_<task>.out` and resubmit just
 that one: `sbatch.tinygpu --array=7 jobs/run_all.sh`.
+
+Job output goes to `logs/`. That directory is tracked while its contents are
+ignored, because SLURM cannot create an output directory itself.

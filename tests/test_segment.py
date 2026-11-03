@@ -3,7 +3,9 @@
 import numpy as np
 import pytest
 
-from src.segment.correlation import compute_correlation_map, segment_correlation
+from src.segment.correlation import (compute_correlation_map,
+                                     quantile_threshold,
+                                     segment_correlation)
 
 
 class TestComputeCorrelationMap:
@@ -194,3 +196,96 @@ class TestNullThreshold:
             dff, tile=32, time_shift_rng=np.random.default_rng(0))
         assert real[20:31, 20:31].mean() > 0.3
         assert null[20:31, 20:31].mean() < 0.1
+
+
+def two_neurons_joined_by_neuropil():
+    """Two cells with a dim correlated bridge between them.
+
+    The bridge is what a permissive threshold catches, fusing both cells into
+    one component far larger than any real cell.
+    """
+    height = width = 64
+    yy, xx = np.mgrid[0:height, 0:width]
+
+    def blob(cy, cx, sigma):
+        return np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * sigma ** 2))
+
+    field = 0.6 * blob(32, 22, 4.0) + 0.6 * blob(32, 42, 4.0)
+    return (field + 0.25 * blob(32, 32, 9.0)).astype(np.float32)
+
+
+class TestQuantileThreshold:
+    def test_keeps_the_requested_fraction_of_pixels(self):
+        rng = np.random.default_rng(0)
+        corr_map = rng.normal(size=(64, 64)).astype(np.float32)
+        threshold = quantile_threshold(corr_map, 90.0)
+        kept = np.count_nonzero(corr_map > threshold) / corr_map.size
+        assert kept == pytest.approx(0.10, abs=0.01)
+
+    def test_scale_free(self):
+        """Ten times the dF/F scale must give ten times the threshold.
+
+        This is the property a fixed threshold lacks, and the reason one
+        tuned on an 8000-frame recording found 4 regions on a 400-frame one.
+        """
+        corr_map = two_neurons_joined_by_neuropil()
+        plain = quantile_threshold(corr_map, 92.0)
+        scaled = quantile_threshold(corr_map * 10.0, 92.0)
+        assert scaled == pytest.approx(plain * 10.0, rel=1e-5)
+
+    def test_rejects_percentiles_outside_the_open_interval(self):
+        corr_map = two_neurons_joined_by_neuropil()
+        for bad in (0.0, 100.0, -5.0, 101.0):
+            with pytest.raises(ValueError):
+                quantile_threshold(corr_map, bad)
+
+
+class TestOversizedSplitting:
+    def test_merged_cells_are_discarded_without_splitting(self):
+        """The regression this guards against.
+
+        A merged component exceeds max_area and is thrown away whole, so a
+        more permissive threshold returns fewer ROIs than a strict one. That
+        is what made the null-calibrated threshold return 0 regions on 04.01
+        and 29 on 01.00.
+        """
+        corr_map = two_neurons_joined_by_neuropil()
+        strict = segment_correlation(corr_map, threshold=0.45, min_area=20,
+                                     max_area=500, split_oversized=False)
+        permissive = segment_correlation(corr_map, threshold=0.12, min_area=20,
+                                         max_area=500, split_oversized=False)
+        assert strict.max() == 2
+        assert permissive.max() == 0
+
+    def test_splitting_recovers_both_cells(self):
+        corr_map = two_neurons_joined_by_neuropil()
+        labels = segment_correlation(corr_map, threshold=0.12, min_area=20,
+                                     max_area=500, split_oversized=True)
+        assert labels.max() == 2
+
+        centres = sorted(tuple(np.mean(np.argwhere(labels == i), axis=0))
+                         for i in range(1, labels.max() + 1))
+        for (y, x), (true_y, true_x) in zip(centres, [(32, 22), (32, 42)]):
+            assert abs(y - true_y) < 5
+            assert abs(x - true_x) < 5
+
+    def test_a_single_genuinely_large_blob_is_still_rejected(self):
+        """Splitting must not invent cells where there is only one peak."""
+        height = width = 64
+        yy, xx = np.mgrid[0:height, 0:width]
+        one_big = np.exp(-((yy - 32) ** 2 + (xx - 32) ** 2)
+                         / (2 * 18.0 ** 2)).astype(np.float32)
+        labels = segment_correlation(one_big, threshold=0.2, min_area=20,
+                                     max_area=500, split_oversized=True)
+        assert labels.max() == 0
+
+    def test_splitting_never_reduces_the_count(self):
+        corr_map = two_neurons_joined_by_neuropil()
+        for threshold in (0.10, 0.15, 0.20, 0.30, 0.45):
+            without = segment_correlation(corr_map, threshold=threshold,
+                                          min_area=20, max_area=500,
+                                          split_oversized=False).max()
+            with_split = segment_correlation(corr_map, threshold=threshold,
+                                             min_area=20, max_area=500,
+                                             split_oversized=True).max()
+            assert with_split >= without

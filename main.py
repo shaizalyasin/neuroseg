@@ -1,5 +1,5 @@
-"""Phase 1 baseline: run both detection methods on a Neurofinder series and
-score them against ground truth.
+"""Run both detection methods on a Neurofinder series and score them
+against ground truth.
 
 The two methods use independent evidence. Correlation detection reads only
 temporal fluctuation; Cellpose reads only morphology. Scoring is
@@ -26,7 +26,9 @@ from src.fuse import fuse_decision, fuse_scores, fusion_channels, projections
 from src.logger import log_run, new_uid, snr_summary
 from src.regions import labels_to_regions, regions_to_labels
 from src.segment.cellpose import DEFAULT_MODEL, segment_cellpose
-from src.segment.correlation import (compute_correlation_map, null_threshold,
+from src.segment.correlation import (QUANTILE_PERCENTILE,
+                                     compute_correlation_map,
+                                     null_threshold, quantile_threshold,
                                      segment_correlation)
 from src.splits import lab_of, split_by_lab
 from src.traces import compute_snr, extract_traces, trace_dff
@@ -66,13 +68,16 @@ def parse_args():
                         help="Sliding baseline window in SECONDS, converted "
                              "using the recording's rate from info.json. "
                              "Ignored by the global baseline")
-    parser.add_argument("--corr-threshold", default="null",
-                        help="Correlation threshold: a number, or 'null' to "
-                             "calibrate against the correlation this "
-                             "recording reaches by chance, or 'otsu'. A fixed "
-                             "number does not transfer: 0.15 is the chance "
-                             "level for a ~400 frame recording, and these run "
-                             "from 1825 to 8000 frames")
+    parser.add_argument("--corr-threshold", default=f"q{QUANTILE_PERCENTILE:g}",
+                        help="Correlation threshold. 'qP' takes the Pth "
+                             "percentile of this recording's own map, keeping "
+                             "a fixed fraction of the field; a bare number is "
+                             "an absolute cutoff, which does not transfer "
+                             "across recordings that differ tenfold in dF/F "
+                             "scale; 'null' calibrates against chance "
+                             "correlation, which is far below the level "
+                             "neuropil reaches and so keeps most of the "
+                             "image; 'otsu' assumes the map is bimodal")
     parser.add_argument("--corr-min-area", type=int, default=20)
     parser.add_argument("--corr-max-area", type=int, default=500)
     parser.add_argument("--fusion", default="none",
@@ -190,7 +195,7 @@ def main():
         raise ValueError(f"Need a (T, H, W) stack, got {stack.shape}")
     if not gt_regions:
         raise ValueError(f"No ground truth for {args.series}; "
-                         "Phase 1 scoring needs a labelled series")
+                         "scoring needs a labelled series")
 
     rate_hz = frame_rate(info)
     series = info["series"]
@@ -264,18 +269,31 @@ def main():
     cell_probability = None
     if run_corr:
         print("\nSTEP 3a: Correlation segmentation (temporal evidence)")
-        if args.corr_threshold == "null":
-            corr_threshold = null_threshold(dff, seed=args.seed)
-        elif args.corr_threshold == "otsu":
-            corr_threshold = None
-        else:
-            corr_threshold = float(args.corr_threshold)
-
-        corr_map = compute_correlation_map(dff)
-        # The dF/F stack feeds nothing else: traces come from the raw stack
-        # and the fusion routes use corr_map. Releasing it here frees ~8 GB
+        # The map is built first: a quantile threshold is read off the
+        # finished map, while the null threshold needs the stack. The dF/F
+        # stack feeds nothing else -- traces come from the raw stack and the
+        # fusion routes use corr_map -- so releasing it here frees ~8 GB
         # before Cellpose runs.
+        corr_map = compute_correlation_map(dff)
+        mode = args.corr_threshold
+        if mode == "null":
+            corr_threshold = null_threshold(dff, seed=args.seed)
         del dff
+
+        if mode == "otsu":
+            corr_threshold = None
+        elif mode.startswith("q"):
+            corr_threshold = quantile_threshold(corr_map, float(mode[1:]))
+        elif mode != "null":
+            corr_threshold = float(mode)
+
+        # Keep the map. It is the expensive part of the run and does not
+        # depend on the threshold, so saving it makes every later threshold
+        # question answerable offline instead of costing another GPU hour.
+        map_dir = out_dir / "maps"
+        map_dir.mkdir(parents=True, exist_ok=True)
+        np.save(map_dir / f"corr_map_{args.series}.npy",
+                corr_map.astype(np.float32))
         labels_corr = segment_correlation(
             corr_map,
             threshold=corr_threshold,
@@ -315,6 +333,10 @@ def main():
         )
         if want_probability:
             labels_cell, cell_probability = cellpose_output
+            map_dir = out_dir / "maps"
+            map_dir.mkdir(parents=True, exist_ok=True)
+            np.save(map_dir / f"cellprob_{args.series}.npy",
+                    cell_probability.astype(np.float32))
         else:
             labels_cell = cellpose_output
         pred_regions = labels_to_regions(labels_cell)
