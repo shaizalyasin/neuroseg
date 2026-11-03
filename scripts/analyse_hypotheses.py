@@ -46,6 +46,14 @@ OTHER_FUSIONS = ("fusion_decision", "fusion_score")
 # with a single large transient.
 ACTIVITY_MEASURES = ("n_events", "peak_dff")
 
+# Morphology and imaging properties to adjust the activity slope for.
+# Both describe how visible a neuron is rather than how active it is,
+# which is the confound that makes a purely morphological detector look
+# activity-biased: the cells it misses are small and dim, and small dim
+# cells fire less. `mean_dff` is deliberately absent -- it is itself an
+# activity measure.
+CONFOUNDS = ("area_px", "noise_sigma")
+
 N_BOOTSTRAP = 10000
 N_BOOTSTRAP_LOGISTIC = 2000
 CONFIDENCE = 95.0
@@ -288,6 +296,16 @@ def as_bool(text):
     return str(text).strip().lower() in ("true", "1", "yes")
 
 
+def confound_matrix(rows, names=CONFOUNDS):
+    """Nuisance columns from the per-neuron table, skipping absent ones."""
+    present = [name for name in names if name in rows[0]]
+    if not present:
+        return None, []
+    matrix = np.column_stack([[float(row[name]) for row in rows]
+                              for name in present])
+    return matrix, present
+
+
 def columns(rows, measure, method):
     """Activity scores and detection flags for one recording and method."""
     activity = np.array([float(row[measure]) for row in rows], dtype=float)
@@ -296,7 +314,22 @@ def columns(rows, measure, method):
     return activity, found
 
 
-def bootstrap_slope(activity, found, n, seed):
+def pooled_confounds(tables, methods):
+    """Nuisance columns stacked in the pooled activity's own order."""
+    blocks, names = [], []
+    for rows in tables.values():
+        if not any(f"detected_{m}" in rows[0] for m in methods):
+            continue
+        matrix, names = confound_matrix(rows)
+        if matrix is None:
+            return None, []
+        blocks.append(matrix)
+    if not blocks:
+        return None, []
+    return np.vstack(blocks), names
+
+
+def bootstrap_slope(activity, found, n, seed, covariates=None):
     """Bootstrap interval for a logistic slope, resampling neurons.
 
     Draws that fail to converge are dropped rather than counted as zero: a
@@ -308,7 +341,10 @@ def bootstrap_slope(activity, found, n, seed):
     rng = np.random.default_rng(seed)
     draws = rng.integers(0, activity.size, size=(n, activity.size))
     slopes = [fit["slope"] for fit in
-              (logistic_bias(activity[draw], found[draw]) for draw in draws)
+              (logistic_bias(activity[draw], found[draw],
+                             covariates=None if covariates is None
+                             else covariates[draw])
+               for draw in draws)
               if fit["converged"]]
     if len(slopes) < n // 10:
         return MISSING, MISSING
@@ -398,6 +434,26 @@ def report_h3(tables, args):
             print(f"  {method:<34} {fit['slope']:>7.3f}  "
                   f"[{low:>6.3f}, {high:>6.3f}]  n={fit['n']}"
                   f"  rate={fit['detection_rate']:.3f}{flag}")
+
+        confounds, names = pooled_confounds(tables, methods)
+        if confounds is not None:
+            label = "same slope, adjusted for " + " + ".join(names)
+            print(f"\n  {label:<34} "
+                  f"{'slope':>7}  {'95% CI':>16}")
+            for method in methods:
+                activity, found = pooled[method]
+                fit = logistic_bias(activity, found,
+                                    covariates=confounds)
+                low, high = bootstrap_slope(
+                    activity, found,
+                    min(args.bootstrap, N_BOOTSTRAP_LOGISTIC), args.seed,
+                    covariates=confounds)
+                flag = "" if fit["converged"] else "   (not identifiable)"
+                print(f"  {method:<34} {fit['slope']:>7.3f}  "
+                      f"[{low:>6.3f}, {high:>6.3f}]  n={fit['n']}{flag}")
+            print("  (a slope surviving adjustment is a dependence on "
+                  "activity itself,")
+            print("   not on how visible the neuron is)")
 
         print(f"\n  per-recording slopes")
         print(f"  {'series':<8}" + "".join(f"{m:>18}" for m in methods))

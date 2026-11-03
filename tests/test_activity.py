@@ -292,3 +292,81 @@ class TestLogisticBias:
         fit = logistic_bias(activity, detected)
         assert fit["n"] == 20
         assert fit["detection_rate"] == pytest.approx(0.5)
+
+
+class TestConfoundAdjustment:
+    """Adjusting the activity slope for how visible a neuron is.
+
+    A detector that reads only morphology still looks activity-biased,
+    because the cells it misses are small and dim and small dim cells fire
+    less. Without this adjustment that confound is indistinguishable from a
+    genuine activity dependence, which is the whole of H3.
+    """
+
+    @staticmethod
+    def planted(seed=0, n=4000, activity_effect=0.0, size_effect=1.5):
+        rng = np.random.default_rng(seed)
+        size = rng.normal(0, 1, n)
+        # Activity is driven by size, which is what creates the confound.
+        activity = 1.2 * size + rng.normal(0, 1, n)
+        logit = 0.2 + size_effect * size + activity_effect * activity
+        detected = rng.random(n) < 1.0 / (1.0 + np.exp(-logit))
+        return activity, detected, size
+
+    def test_confound_alone_collapses_to_zero(self):
+        activity, detected, size = self.planted(activity_effect=0.0)
+        assert logistic_bias(activity, detected)["slope"] > 0.5
+        adjusted = logistic_bias(activity, detected, covariates=size)
+        assert abs(adjusted["slope"]) < 0.1
+
+    def test_genuine_effect_survives_adjustment(self):
+        activity, detected, size = self.planted(activity_effect=1.0)
+        adjusted = logistic_bias(activity, detected, covariates=size)
+        assert adjusted["slope"] > 0.7
+
+    def test_covariate_coefficient_is_reported(self):
+        activity, detected, size = self.planted(size_effect=1.5)
+        fit = logistic_bias(activity, detected, covariates=size)
+        assert len(fit["covariate_slopes"]) == 1
+        assert fit["covariate_slopes"][0] > 0.5
+
+    def test_no_covariates_reports_an_empty_list(self):
+        activity, detected, _ = self.planted()
+        assert logistic_bias(activity, detected)["covariate_slopes"] == []
+
+    def test_several_covariates(self):
+        activity, detected, size = self.planted(activity_effect=1.0)
+        rng = np.random.default_rng(1)
+        noise = rng.normal(0, 1, activity.size)
+        fit = logistic_bias(activity, detected,
+                            covariates=np.column_stack([size, noise]))
+        assert len(fit["covariate_slopes"]) == 2
+        # The irrelevant column must come out near zero.
+        assert abs(fit["covariate_slopes"][1]) < 0.15
+
+    def test_constant_covariate_is_dropped_not_fatal(self):
+        """A constant column is collinear with the intercept."""
+        activity, detected, _ = self.planted(activity_effect=1.0)
+        fit = logistic_bias(activity, detected,
+                            covariates=np.ones(activity.size))
+        assert fit["converged"]
+        assert fit["covariate_slopes"] == []
+
+    def test_mismatched_length_raises(self):
+        activity, detected, size = self.planted(n=50)
+        with pytest.raises(ValueError, match="covariates have"):
+            logistic_bias(activity, detected, covariates=size[:10])
+
+    def test_more_columns_than_neurons_is_refused(self):
+        """Unidentified, not merely imprecise."""
+        activity = np.arange(4.0)
+        detected = np.array([True, False, True, False])
+        fit = logistic_bias(activity, detected,
+                            covariates=np.column_stack([activity] * 4))
+        assert not fit["converged"]
+        assert np.isnan(fit["slope"])
+
+    def test_one_dimensional_covariate_accepted(self):
+        activity, detected, size = self.planted()
+        assert logistic_bias(activity, detected,
+                             covariates=size).get("covariate_slopes")

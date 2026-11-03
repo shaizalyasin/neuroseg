@@ -11,6 +11,8 @@ import pytest
 
 from src.activity import logistic_bias
 from scripts.analyse_hypotheses import (ACTIVITY_BINS, BASELINES,
+                                        CONFOUNDS, confound_matrix,
+                                        pooled_confounds,
                                         PRIMARY_FUSION, best_single,
                                         bootstrap_ci, bootstrap_slope,
                                         detected_methods, as_bool, columns,
@@ -407,3 +409,48 @@ class TestLoadNeuronTables:
         (tmp_path / "neurons_02.00.csv").write_text(
             "neuron,n_events,detected_cellpose\n")
         assert load_neuron_tables(tmp_path, set(), []) == {}
+
+
+class TestConfoundColumns:
+
+    @staticmethod
+    def rows(n=5):
+        return [{"area_px": str(100 + i), "noise_sigma": f"0.0{i}",
+                 "n_events": str(i), "detected_cellpose": "True",
+                 "detected_correlation": "False"}
+                for i in range(n)]
+
+    def test_builds_one_column_per_confound(self):
+        matrix, names = confound_matrix(self.rows())
+        assert names == list(CONFOUNDS)
+        assert matrix.shape == (5, len(CONFOUNDS))
+
+    def test_absent_confounds_are_skipped(self):
+        rows = [{"area_px": "130", "n_events": "2",
+                 "detected_cellpose": "True"}]
+        matrix, names = confound_matrix(rows)
+        assert names == ["area_px"]
+        assert matrix.shape == (1, 1)
+
+    def test_no_confounds_at_all_gives_nothing(self):
+        rows = [{"n_events": "2", "detected_cellpose": "True"}]
+        matrix, names = confound_matrix(rows)
+        assert matrix is None and names == []
+
+    def test_mean_dff_is_not_treated_as_a_confound(self):
+        """It is an activity measure, so adjusting for it would remove the
+        very effect H3 is trying to measure."""
+        assert "mean_dff" not in CONFOUNDS
+
+    def test_pooled_rows_match_the_pooled_activity_length(self, tmp_path):
+        """The confound matrix is passed alongside pooled activity, so the
+        two must be stacked in the same order and length."""
+        tables = {"00.00": self.rows(7), "00.01": self.rows(4)}
+        matrix, names = pooled_confounds(tables, ["cellpose", "correlation"])
+        pooled, _ = recall_by_activity(tables, ["cellpose"], "n_events")
+        assert matrix.shape[0] == pooled["cellpose"][0].size == 11
+
+    def test_pooled_confounds_is_none_when_columns_are_missing(self):
+        tables = {"00.00": [{"n_events": "1", "detected_cellpose": "True"}]}
+        matrix, names = pooled_confounds(tables, ["cellpose"])
+        assert matrix is None

@@ -284,7 +284,8 @@ def detection_summary(detections: dict, n_neurons: int) -> dict:
 
 
 def logistic_bias(activity: np.ndarray, detected: np.ndarray,
-                  standardise: bool = True) -> dict:
+                  standardise: bool = True,
+                  covariates: np.ndarray = None) -> dict:
     """Logistic regression of detection outcome on activity score.
 
     The fitted slope is the activity-bias statistic: positive means a method
@@ -306,11 +307,21 @@ def logistic_bias(activity: np.ndarray, detected: np.ndarray,
         (N,) boolean, whether the method detected that neuron.
     standardise : bool
         Express the slope per standard deviation of activity.
+    covariates : np.ndarray, optional
+        (N,) or (N, k) of nuisance variables to adjust for. The returned
+        slope is then the activity coefficient holding these fixed.
+
+        This matters for the comparison between methods. A detector that
+        misses dim, small cells will look activity-biased, because dim small
+        cells are also less active -- activity stands in for visibility.
+        Adjusting for size and brightness separates a genuine activity
+        dependence from that confound.
 
     Returns
     -------
     dict
-        'slope', 'intercept', 'n', 'detection_rate', and 'converged'.
+        'slope', 'intercept', 'n', 'detection_rate', 'converged', and
+        'covariate_slopes' (empty without covariates).
         Slope is NaN when it is not identifiable (all detected, or none).
 
         Perfectly separable data -- every neuron above some activity detected
@@ -331,6 +342,7 @@ def logistic_bias(activity: np.ndarray, detected: np.ndarray,
         "slope": float("nan"),
         "intercept": float("nan"),
         "converged": False,
+        "covariate_slopes": [],
     }
     # With no variation in the outcome the slope is unbounded, and with no
     # variation in activity it is undefined.
@@ -340,8 +352,30 @@ def logistic_bias(activity: np.ndarray, detected: np.ndarray,
     if standardise:
         x = (x - x.mean()) / x.std()
 
-    design = np.column_stack([np.ones_like(x), x])
-    beta = np.zeros(2, dtype=np.float64)
+    columns = [np.ones_like(x), x]
+    if covariates is not None:
+        extra = np.asarray(covariates, dtype=np.float64)
+        if extra.ndim == 1:
+            extra = extra[:, None]
+        if extra.shape[0] != x.size:
+            raise ValueError(f"covariates have {extra.shape[0]} rows, "
+                             f"activity has {x.size}")
+        for index in range(extra.shape[1]):
+            column = extra[:, index]
+            spread = column.std()
+            # A constant covariate adds a column collinear with the
+            # intercept, which makes the Hessian singular.
+            if spread == 0 or not np.all(np.isfinite(column)):
+                continue
+            columns.append((column - column.mean()) / spread
+                           if standardise else column)
+
+    design = np.column_stack(columns)
+    # Each column needs data behind it, or the fit is unidentified rather
+    # than merely imprecise.
+    if x.size <= design.shape[1]:
+        return result
+    beta = np.zeros(design.shape[1], dtype=np.float64)
 
     for _ in range(100):
         eta = design @ beta
@@ -362,4 +396,5 @@ def logistic_bias(activity: np.ndarray, detected: np.ndarray,
 
     result["intercept"] = float(beta[0])
     result["slope"] = float(beta[1])
+    result["covariate_slopes"] = [float(value) for value in beta[2:]]
     return result
