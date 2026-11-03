@@ -30,7 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.activity import logistic_bias
-from src.config import output_root
+from src.config import output_root, warn_if_paths_unset
 from src.logger import load_runs
 from src.splits import HELDOUT_LABS, TRAIN_LABS, lab_of
 
@@ -216,13 +216,61 @@ def report_h1(table, args):
               f"{scores[PRIMARY_FUSION]:>8.3f}{gain:>+8.3f}")
 
 
-def load_neuron_tables(directory, exclude):
-    """Per-neuron rows by series, from the tables analyse_neurons.py writes."""
-    tables = {}
+def series_by_run(records):
+    """Map each run group to the series it scored, and when it ran.
+
+    `analyse_neurons.py` names its table after the run group -- the uid with
+    the method suffix removed -- so the filename carries no series. Without
+    this mapping the tables cannot be deduplicated or excluded by series,
+    and tables from different pipeline versions get pooled together.
+    """
+    index = {}
+    for record in records:
+        uid = record.get("uid", "")
+        method = record.get("method", "")
+        series = record.get("dataset")
+        if not uid or not method or not series:
+            continue
+        suffix = f"-{method}"
+        group = uid[:-len(suffix)] if uid.endswith(suffix) else uid
+        index[group] = (series, record.get("timestamp", ""))
+    return index
+
+
+def load_neuron_tables(directory, exclude, records):
+    """Newest per-neuron table per series.
+
+    Tables accumulate: every run of every pipeline version leaves one behind,
+    named by run group. Pooling all of them averages a recording's old
+    numbers with its current ones, so only the newest table for each series
+    is kept.
+    """
+    index = series_by_run(records)
+    newest = {}
+    unknown = []
+
     for path in sorted(Path(directory).glob("neurons_*.csv")):
-        series = path.stem.replace("neurons_", "").split("_")[0]
+        group = path.stem[len("neurons_"):]
+        if group in index:
+            series, timestamp = index[group]
+        elif group in exclude or group.count(".") == 1:
+            # A table named directly after a series, from an older naming.
+            series, timestamp = group, ""
+        else:
+            unknown.append(path.name)
+            continue
         if series in exclude:
             continue
+        if series not in newest or timestamp >= newest[series][0]:
+            newest[series] = (timestamp, path)
+
+    if unknown:
+        print(f"  Ignoring {len(unknown)} table(s) with no matching logged "
+              f"run: {', '.join(unknown[:3])}"
+              f"{' ...' if len(unknown) > 3 else ''}")
+
+    tables = {}
+    for series, (_, path) in sorted(newest.items()):
         with open(path, newline="") as handle:
             rows = list(csv.DictReader(handle))
         if rows:
@@ -377,6 +425,7 @@ def report_h3(tables, args):
 
 def main():
     args = parse_args()
+    warn_if_paths_unset()
     exclude = set(args.exclude)
 
     records = load_runs()
@@ -397,7 +446,7 @@ def main():
     report_h1(table, args)
 
     directory = Path(args.neurons) if args.neurons else output_root()
-    report_h3(load_neuron_tables(directory, exclude), args)
+    report_h3(load_neuron_tables(directory, exclude, records), args)
 
     print("\n" + "=" * 72)
     return 0

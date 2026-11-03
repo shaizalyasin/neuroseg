@@ -15,6 +15,7 @@ from scripts.analyse_hypotheses import (ACTIVITY_BINS, BASELINES,
                                         bootstrap_ci, bootstrap_slope,
                                         detected_methods, as_bool, columns,
                                         latest_by_series_and_method,
+                                        load_neuron_tables, series_by_run,
                                         paired_differences,
                                         recall_by_activity, split_of)
 
@@ -303,3 +304,106 @@ class TestConstants:
 
     def test_baselines_are_the_two_single_source_methods(self):
         assert set(BASELINES) == {"cellpose", "correlation"}
+
+
+def write_table(directory, group, n_events, detected):
+    """A per-neuron table named the way analyse_neurons.py names them."""
+    lines = ["neuron,n_events,peak_dff,detected_cellpose,detected_correlation"]
+    for i, (events, found) in enumerate(zip(n_events, detected), start=1):
+        lines.append(f"{i},{events},{events * 0.3:.3f},True,{found}")
+    path = directory / f"neurons_{group}.csv"
+    path.write_text("\n".join(lines))
+    return path
+
+
+def record(uid, method, series, timestamp):
+    return {"uid": f"{uid}-{method}", "method": method, "dataset": series,
+            "timestamp": timestamp, "f1_centroid": 0.5}
+
+
+class TestSeriesByRun:
+
+    def test_strips_the_method_suffix_to_get_the_run_group(self):
+        """The table is named after the run group, not the series."""
+        records = [record("20261103T203120-j1862295-t0", "correlation",
+                          "00.00", "2026-11-03T20:31:20+00:00")]
+        index = series_by_run(records)
+        assert index["20261103T203120-j1862295-t0"][0] == "00.00"
+
+    def test_every_method_of_a_run_maps_to_the_same_series(self):
+        group = "20261103T203120-j1862295-t0"
+        records = [record(group, "cellpose", "00.00", "t1"),
+                   record(group, "correlation", "00.00", "t1"),
+                   record(group, "fusion_channels", "00.00", "t1")]
+        index = series_by_run(records)
+        assert len(index) == 1
+        assert index[group][0] == "00.00"
+
+    def test_records_without_a_dataset_are_skipped(self):
+        records = [{"uid": "x-cellpose", "method": "cellpose"}]
+        assert series_by_run(records) == {}
+
+
+class TestLoadNeuronTables:
+
+    def test_keeps_only_the_newest_table_per_series(self, tmp_path):
+        """The bug this guards: tables accumulate across pipeline versions.
+
+        Pooling an old fixed-threshold table with the current one averages
+        two different pipelines. It reported 41 recordings where there are
+        19, with activity-bias slopes of both signs.
+        """
+        old_group = "20261103T175620-j1862028-t0"
+        new_group = "20261103T203120-j1862295-t0"
+        write_table(tmp_path, old_group, [0, 0, 0], ["False"] * 3)
+        write_table(tmp_path, new_group, [5, 6, 7, 8], ["True"] * 4)
+
+        records = [record(old_group, "correlation", "00.00",
+                          "2026-11-03T17:56:20+00:00"),
+                   record(new_group, "correlation", "00.00",
+                          "2026-11-03T20:31:20+00:00")]
+
+        tables = load_neuron_tables(tmp_path, set(), records)
+        assert list(tables) == ["00.00"]
+        assert len(tables["00.00"]) == 4
+
+    def test_one_table_per_series_not_per_run(self, tmp_path):
+        groups = {"run-a-t0": "00.00", "run-b-t0": "00.00",
+                  "run-c-t1": "00.01"}
+        records = []
+        for index, (group, series) in enumerate(groups.items()):
+            write_table(tmp_path, group, [1, 2], ["True", "False"])
+            records.append(record(group, "correlation", series,
+                                  f"2026-11-0{index + 1}T00:00:00+00:00"))
+        tables = load_neuron_tables(tmp_path, set(), records)
+        assert sorted(tables) == ["00.00", "00.01"]
+
+    def test_exclude_works_through_the_uid_mapping(self, tmp_path):
+        """--exclude names a series, but the filename holds a uid.
+
+        Before the mapping existed, excluding 03.00 silently did nothing and
+        its 621 neurons stayed in the pool.
+        """
+        group = "20261103T203120-j1862295-t17"
+        write_table(tmp_path, group, [1, 2, 3], ["True"] * 3)
+        records = [record(group, "correlation", "03.00", "t")]
+
+        assert load_neuron_tables(tmp_path, set(), records)
+        assert load_neuron_tables(tmp_path, {"03.00"}, records) == {}
+
+    def test_tables_with_no_logged_run_are_ignored(self, tmp_path, capsys):
+        write_table(tmp_path, "orphan-run", [1, 2], ["True", "False"])
+        tables = load_neuron_tables(tmp_path, set(), [])
+        assert tables == {}
+        assert "no matching logged run" in capsys.readouterr().out
+
+    def test_a_table_named_after_a_series_still_loads(self, tmp_path):
+        """Older tables were named by series; those must not be dropped."""
+        write_table(tmp_path, "02.00", [1, 2], ["True", "False"])
+        tables = load_neuron_tables(tmp_path, set(), [])
+        assert list(tables) == ["02.00"]
+
+    def test_empty_table_is_not_loaded(self, tmp_path):
+        (tmp_path / "neurons_02.00.csv").write_text(
+            "neuron,n_events,detected_cellpose\n")
+        assert load_neuron_tables(tmp_path, set(), []) == {}

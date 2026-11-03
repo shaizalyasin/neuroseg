@@ -76,3 +76,29 @@ def neurofinder_path(series: str) -> Path:
         f"Tried: {', '.join(str(c) for c in candidates)}. "
         f"Set {ENV_DATA} if the data lives elsewhere."
     )
+
+
+def warn_if_paths_unset(stream=None) -> list:
+    """Warn when the data or output path is a fallback, not the one in use.
+
+    An unset variable silently resolves to a directory inside the repository.
+    That reads as "the run never happened" rather than "you are looking in
+    the wrong place", which has cost real debugging time: the job scripts
+    export these themselves, so files written by a job are not where an
+    un-exported shell goes looking for them.
+
+    Returns the names of the variables that were missing.
+    """
+    import os
+    import sys
+
+    stream = stream if stream is not None else sys.stderr
+    missing = [name for name in (ENV_DATA, ENV_OUTPUT)
+               if not os.environ.get(name)]
+    for name in missing:
+        print(f"  [warn] {name} is not set, falling back to a directory "
+              f"inside the repository", file=stream)
+    if missing:
+        print("  [warn] export it to the path the jobs used", file=stream)
+        print(file=stream)
+    return missing

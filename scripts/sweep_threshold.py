@@ -23,7 +23,8 @@ import numpy as np
 # invoked or what the working directory is.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.config import ENV_DATA, ENV_OUTPUT, neurofinder_path, output_root
+from src.config import (neurofinder_path, output_root,
+                        warn_if_paths_unset)
 from src.data_loading import area_bounds_px, pixels_per_micron
 from src.evaluate import score
 from src.regions import labels_to_regions, regions_from_json
@@ -63,26 +64,6 @@ def parse_args():
     return parser.parse_args()
 
 
-def warn_about_unset_paths():
-    """Say so when the paths are defaults rather than the ones that were used.
-
-    An unset variable falls back to a directory inside the repository, which
-    looks like "the run never happened" rather than "you are looking in the
-    wrong place". The job scripts export these themselves, so maps written by
-    a job are not where an un-exported shell goes looking for them.
-    """
-    import os
-
-    missing = [v for v in (ENV_DATA, ENV_OUTPUT) if not os.environ.get(v)]
-    for variable in missing:
-        print(f"  [warn] {variable} is not set, falling back to a directory "
-              f"inside the repository", file=sys.stderr)
-    if missing:
-        print("  [warn] export it to the path the jobs used, or pass --maps",
-              file=sys.stderr)
-        print(file=sys.stderr)
-
-
 def load_maps(directory):
     """Saved correlation maps, by series, with their ground truth."""
     found = {}
@@ -111,13 +92,13 @@ def series_area_bounds(args, info):
 
 def main():
     args = parse_args()
-    warn_about_unset_paths()
+    warn_if_paths_unset()
     directory = Path(args.maps) if args.maps else output_root() / "maps"
     maps = load_maps(directory)
     if not maps:
         print(f"No saved correlation maps under {directory}.\n"
               f"They are written by jobs/run_maps.sh. If that has "
-              f"already run, then {ENV_OUTPUT} is pointing somewhere "
+              f"already run, then the output path is pointing somewhere "
               f"other than the directory the jobs wrote to.",
               file=sys.stderr)
         return 1
