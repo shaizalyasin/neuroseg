@@ -76,3 +76,63 @@ export NEUROSEG_OUTPUT=$WORK/neuroseg/output # defaults to ./results
 
 A series is named by number (`02.00`); both the flat and the doubled-up
 directory layouts produced by unzipping are handled.
+
+## What the ground truth actually labels
+
+This differs between recordings and it changes how the scores should be read.
+The Neurofinder site states:
+
+> For the 00 data, labels are derived from an anatomical marker that indicates
+> the precise location of each neuron and includes neurons with no activity.
+> For the 01, 02, 03, 04 data, labels were hand drawn or manually curated,
+> using the raw data and various summary statistics, some of which are biased
+> towards active neurons.
+
+Quoted in Klibisz et al., *Fast, Simple Calcium Imaging Segmentation with
+Fully Convolutional Networks* (arXiv:1707.06314), which attributes it to the
+competition website. The repository README says only "a separate anatomical
+nuclear marker and/or hand annotations from the dataset providers", without
+naming which set is which.
+
+So `00` labels every neuron the marker shows, active or not, while the other
+sets label what an annotator could see -- partly using activity. A detector
+that reads only temporal signal is therefore being scored against a different
+target on `00` than on `01`, `02` and `04`.
+
+Measured in our own per-neuron tables, the fraction of labelled neurons with
+no detected calcium event:
+
+| group | silent fraction | n |
+| --- | --- | --- |
+| `00.xx` (anatomical) | 0.155 | 12 |
+| `01`, `02`, `04` | 0.028 | 6 |
+| `03.00` | **0.370** | 1 |
+
+`00` behaves as documented: five and a half times as many silent neurons as
+the activity-influenced sets (Mann-Whitney p = 0.0036). **`03.00` does not.**
+It is documented as hand drawn, yet has more silent neurons than any
+anatomically labelled recording, and its centroid and overlap metrics
+disagree more than anywhere else (rank agreement 0.30 against a mean of
+0.82). Its exclusion from pooled results therefore rests on our own
+measurements rather than on the quoted protocol, and `docs/metrics.md`
+records that reasoning.
+
+### What this means for the splits
+
+Training is 12 anatomical plus 2 activity-influenced recordings; held out is
+4 activity-influenced ones. **The lab split is therefore confounded with
+annotation protocol**, and a train-versus-held-out contrast cannot be read as
+a generalisation result on its own.
+
+This was checked rather than assumed. The H1 finding -- that fusion gain
+tracks the temporal channel's relative strength -- survives it: regressing
+gain on both, the strength ratio holds (t = 4.65) while protocol does not
+(t = 1.25). The H3 finding is immune by construction, being a paired
+comparison within each recording, and is the same size in both groups
+(+0.481 against +0.545, Mann-Whitney p = 0.96).
+
+One earlier idea did not survive: a candidate hypothesis that the fraction of
+silent neurons governs the temporal channel's value. That fraction correlates
+with annotation protocol at r = 0.62, and neither survives when both are
+fitted, so it cannot be told apart from an annotation artefact at n = 18. It
+was dropped.
