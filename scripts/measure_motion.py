@@ -131,6 +131,26 @@ def measure(series, stride):
     return row
 
 
+def merge_rows(target, rows):
+    """Measured rows, plus any previously measured series not re-measured.
+
+    Writing only what was just measured silently discards the rest: running
+    with --series on three recordings replaced a table of nineteen, and the
+    stillest recording was then chosen from those three.
+    """
+    measured = {row["series"] for row in rows}
+    kept = []
+    if Path(target).exists():
+        with open(target, newline="") as handle:
+            for existing in csv.DictReader(handle):
+                if existing.get("series") not in measured:
+                    kept.append({name: existing.get(name, "")
+                                 for name in COLUMNS})
+    combined = list(rows) + kept
+    combined.sort(key=lambda row: row["series"])
+    return combined
+
+
 def main():
     args = parse_args()
     warn_if_paths_unset()
@@ -166,15 +186,25 @@ def main():
         print("Nothing measured.", file=sys.stderr)
         return 1
 
+    merged = merge_rows(target, rows)
     with open(target, "w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(COLUMNS))
         writer.writeheader()
-        writer.writerows(rows)
-    print(f"\nWrote {len(rows)} row(s) to {target}")
+        writer.writerows(merged)
+    kept = len(merged) - len(rows)
+    print()
+    print(f"Wrote {len(rows)} measured row(s)"
+          + (f", kept {kept} already measured" if kept > 0 else "")
+          + f", {len(merged)} total in {target}")
 
-    stillest = min(rows, key=lambda r: (r["p95_px"], r["jitter_px"]))
+    stillest = min(merged, key=lambda r: (float(r["p95_px"]),
+                                          float(r["jitter_px"])))
     print(f"Stillest recording: {stillest['series']} "
-          f"(p95 {stillest['p95_px']:.3f} px) -- the base for the H2 sweep")
+          f"(p95 {float(stillest['p95_px']):.3f} px) -- "
+          f"the base for the H2 sweep")
+    if len(merged) < len(LAB_BY_SERIES):
+        print(f"Note: only {len(merged)} of {len(LAB_BY_SERIES)} recordings "
+              f"measured, so that choice is provisional")
     return 0
 
 

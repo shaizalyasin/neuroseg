@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 import tifffile
 
-from scripts.measure_motion import (COLUMNS, EDGE_FRACTION, strided_stack,
-                                    summarise_motion)
+from scripts.measure_motion import (COLUMNS, EDGE_FRACTION, merge_rows,
+                                    strided_stack, summarise_motion)
 
 
 def ramp(n, total=6.0):
@@ -183,3 +183,58 @@ class TestRegistrationFailures:
     def test_outlier_columns_are_recorded(self):
         assert "n_outliers" in COLUMNS and "max_frame" in COLUMNS
         assert "p99_px" in COLUMNS
+
+
+class TestMergeRows:
+    """Re-measuring a subset must not discard the rest of the table.
+
+    Running with --series on three recordings replaced a table of nineteen,
+    and the stillest recording -- the base for the motion sweep -- was then
+    chosen from those three, naming a different recording than the full run.
+    """
+
+    @staticmethod
+    def row(series, p95, jitter=0.1):
+        base = {name: "" for name in COLUMNS}
+        base.update({"series": series, "p95_px": p95, "jitter_px": jitter})
+        return base
+
+    def write(self, path, series_p95):
+        import csv
+        with open(path, "w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(COLUMNS))
+            writer.writeheader()
+            writer.writerows([self.row(s, p) for s, p in series_p95])
+        return path
+
+    def test_unmeasured_series_are_kept(self, tmp_path):
+        target = self.write(tmp_path / "m.csv",
+                            [("00.00", 0.41), ("01.00", 0.10),
+                             ("02.00", 0.32), ("04.01", 0.41)])
+        merged = merge_rows(target, [self.row("00.00", 0.42)])
+        assert [r["series"] for r in merged] == ["00.00", "01.00", "02.00",
+                                                 "04.01"]
+
+    def test_remeasured_series_is_replaced_not_duplicated(self, tmp_path):
+        target = self.write(tmp_path / "m.csv", [("00.00", 0.41)])
+        merged = merge_rows(target, [self.row("00.00", 0.99)])
+        assert len(merged) == 1
+        assert float(merged[0]["p95_px"]) == pytest.approx(0.99)
+
+    def test_rows_come_back_sorted(self, tmp_path):
+        target = self.write(tmp_path / "m.csv", [("04.01", 0.41)])
+        merged = merge_rows(target, [self.row("00.00", 0.1),
+                                     self.row("02.00", 0.2)])
+        assert [r["series"] for r in merged] == ["00.00", "02.00", "04.01"]
+
+    def test_absent_file_just_returns_the_new_rows(self, tmp_path):
+        merged = merge_rows(tmp_path / "absent.csv",
+                            [self.row("00.00", 0.1)])
+        assert [r["series"] for r in merged] == ["00.00"]
+
+    def test_kept_rows_have_every_column(self, tmp_path):
+        """A row read back must be writable again by DictWriter."""
+        target = self.write(tmp_path / "m.csv", [("01.00", 0.10)])
+        merged = merge_rows(target, [self.row("00.00", 0.1)])
+        for row in merged:
+            assert set(row) == set(COLUMNS)

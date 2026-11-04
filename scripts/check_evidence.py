@@ -44,7 +44,15 @@ PREDICTORS = (
     ("duration_s", "recording length in seconds"),
     ("median_peak_dff", "median peak dF/F across neurons"),
     ("fraction_silent", "fraction of neurons with no detected event"),
+    ("median_noise_sigma", "median trace noise, a signal-quality control"),
 )
+
+# The confound. A recording with poor signal quality has both few detectable
+# events and a poor temporal detector, so an activity measure can be standing
+# in for noise. If the activity predictors survive partialling noise out, the
+# hypothesis is about activity; if they collapse, it is about signal quality
+# and should say so.
+NOISE_CONTROL = "median_noise_sigma"
 
 
 def parse_args():
@@ -64,10 +72,15 @@ def activity_features(rows, n_frames, rate_hz):
     events = np.array([float(r["n_events"]) for r in rows])
     peaks = np.array([float(r["peak_dff"]) for r in rows])
 
+    noise = np.array([float(r["noise_sigma"]) for r in rows
+                      if "noise_sigma" in r])
+
     features = {
         "events_per_neuron": float(events.mean()),
         "fraction_silent": float((events == 0).mean()),
         "median_peak_dff": float(np.median(peaks)),
+        "median_noise_sigma": (float(np.median(noise)) if noise.size
+                               else float("nan")),
         "n_frames": float(n_frames) if n_frames else float("nan"),
         "duration_s": (float(n_frames) / rate_hz
                        if n_frames and rate_hz else float("nan")),
@@ -119,6 +132,50 @@ def pearson(x, y):
         return r, float(pearsonr(x, y).pvalue), int(x.size)
     except ImportError:
         return r, float("nan"), int(x.size)
+
+
+def residualise(y, x):
+    """`y` with its linear dependence on `x` removed."""
+    y = np.asarray(y, dtype=float)
+    x = np.asarray(x, dtype=float)
+    keep = np.isfinite(x) & np.isfinite(y)
+    if keep.sum() < 3 or np.ptp(x[keep]) == 0:
+        return None, None
+    design = np.column_stack([np.ones(keep.sum()), x[keep]])
+    beta, *_ = np.linalg.lstsq(design, y[keep], rcond=None)
+    return y[keep] - design @ beta, keep
+
+
+def partial(x, y, control):
+    """Correlation of x and y with `control` partialled out of both."""
+    x_resid, keep_x = residualise(x, control)
+    y_resid, keep_y = residualise(y, control)
+    if x_resid is None or y_resid is None or keep_x.sum() != keep_y.sum():
+        return float("nan"), float("nan"), 0
+    return pearson(x_resid, y_resid)
+
+
+def report_noise_control(rows, target, label):
+    """The activity predictors, before and after partialling noise out."""
+    control = [entry.get(NOISE_CONTROL, float("nan"))
+               for entry in rows.values()]
+    if not np.isfinite(np.asarray(control, dtype=float)).any():
+        return
+
+    outcome = [entry[target] for entry in rows.values()]
+    print("\n" + "-" * 68)
+    print(f"  {label}, controlling for trace noise")
+    print("-" * 68)
+    print(f"  {'predictor':<30}{'r':>8}{'partial r':>11}{'p':>10}")
+    for name in ("events_per_neuron_per_1000f", "fraction_silent",
+                 "median_peak_dff"):
+        values = [entry[name] for entry in rows.values()]
+        plain, _, _ = pearson(values, outcome)
+        adjusted, p_adjusted, _ = partial(values, outcome, control)
+        print(f"  {name:<30}{plain:>8.3f}{adjusted:>11.3f}"
+              f"{p_adjusted:>10.4f}")
+    print("  (a predictor that survives is about activity; one that "
+          "collapses was\n   standing in for signal quality)")
 
 
 def main():
@@ -188,6 +245,7 @@ def main():
         if ranked and ranked[0][0] >= 0:
             _, name, r, p, _ = ranked[0]
             print(f"  strongest: {name} (r = {r:+.3f}, p = {p:.4f})")
+        report_noise_control(rows, target, f"Predicting {label}")
 
     silent = [entry["recall_on_silent"] for entry in rows.values()
               if "recall_on_silent" in entry]

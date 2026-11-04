@@ -583,3 +583,51 @@ class TestEvidenceFeatures:
         assert np.isnan(pearson([1.0, 2.0], [1.0, 2.0])[0])
         assert pearson(np.arange(10.0), 2 * np.arange(10.0))[0] == \
                pytest.approx(1.0)
+
+
+class TestNoiseControl:
+    """Separating activity from signal quality in H2'.
+
+    A recording with poor signal quality has both few detectable events and
+    a poor temporal detector, so an activity measure can be standing in for
+    noise. Without partialling noise out, the two are indistinguishable.
+    """
+
+    @staticmethod
+    def planted(seed=0, n=60, activity_effect=0.0):
+        rng = np.random.default_rng(seed)
+        noise = rng.normal(0, 1, n)
+        activity = noise + rng.normal(0, 0.4, n)
+        outcome = (noise + activity_effect * activity
+                   + rng.normal(0, 0.4, n))
+        return activity, outcome, noise
+
+    def test_confound_collapses_under_the_control(self):
+        from scripts.check_evidence import partial, pearson
+        activity, outcome, noise = self.planted(activity_effect=0.0)
+        assert pearson(activity, outcome)[0] > 0.6
+        assert abs(partial(activity, outcome, noise)[0]) < 0.2
+
+    def test_genuine_effect_survives_the_control(self):
+        from scripts.check_evidence import partial
+        activity, outcome, noise = self.planted(activity_effect=1.5)
+        assert partial(activity, outcome, noise)[0] > 0.6
+
+    def test_constant_control_cannot_be_partialled(self):
+        from scripts.check_evidence import residualise
+        activity, _, _ = self.planted()
+        assert residualise(activity, np.ones(activity.size))[0] is None
+
+    def test_too_few_points_gives_nan(self):
+        from scripts.check_evidence import partial
+        assert np.isnan(partial([1.0, 2.0], [1.0, 2.0], [1.0, 2.0])[0])
+
+    def test_missing_control_values_are_dropped_not_guessed(self):
+        from scripts.check_evidence import partial
+        activity, outcome, noise = self.planted(activity_effect=1.5)
+        holed = np.where(np.arange(activity.size) < 3, np.nan, noise)
+        assert partial(activity, outcome, holed)[0] > 0.5
+
+    def test_noise_is_among_the_predictors(self):
+        from scripts.check_evidence import NOISE_CONTROL, PREDICTORS
+        assert NOISE_CONTROL in dict(PREDICTORS)
