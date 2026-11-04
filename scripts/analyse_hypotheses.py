@@ -32,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.activity import logistic_bias
 from src.config import output_root, warn_if_paths_unset
 from src.logger import load_runs
-from src.splits import HELDOUT_LABS, TRAIN_LABS, lab_of
+from src.splits import (HELDOUT_LABS, OFF_RATE_SERIES,
+                        SATURATED_METRIC_SERIES, TRAIN_LABS,
+                        exclusion_reason, lab_of)
 
 # The fusion route under test, and the two single-source baselines it has to
 # beat. Only the channel route fuses *evidence*; the other two combine
@@ -64,9 +66,15 @@ MISSING = float("nan")
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Answer H1 and H3 from logged runs and neuron tables")
-    parser.add_argument("--exclude", nargs="*", default=[],
-                        help="Series to leave out, e.g. 03.00 whose centroid "
-                             "score is saturated")
+    parser.add_argument("--exclude", nargs="*",
+                        default=list(SATURATED_METRIC_SERIES),
+                        help="Series to leave out. Defaults to the ones whose "
+                             "metric is known to be invalid, so the headline "
+                             "numbers do not depend on remembering a flag")
+    parser.add_argument("--include-all", action="store_true",
+                        help="Pool every series, including those whose "
+                             "metric is unreliable. For inspection, not for "
+                             "the reported result")
     parser.add_argument("--metric", default="f1_centroid",
                         help="Metric for H1 (default f1_centroid)")
     parser.add_argument("--neurons", default=None,
@@ -525,7 +533,7 @@ def report_h3(tables, args):
 def main():
     args = parse_args()
     warn_if_paths_unset()
-    exclude = set(args.exclude)
+    exclude = set() if args.include_all else set(args.exclude)
 
     records = load_runs()
     if not records:
@@ -539,8 +547,18 @@ def main():
 
     print(f"Metric for H1: {args.metric}")
     print(f"{len(records)} logged run(s), {len(table)} series with scores")
-    if exclude:
-        print(f"Excluding: {', '.join(sorted(exclude))}")
+    for series in sorted(exclude):
+        reason = exclusion_reason(series)
+        print(f"Excluding {series}"
+              + (f": {reason}" if reason else " (requested)"))
+    if args.include_all:
+        print("Including every series, metric reliability aside")
+
+    # Present but not excluded: valid numbers from a different regime, which
+    # a reader should know about rather than discover in the per-series list.
+    present = sorted(set(table) & set(OFF_RATE_SERIES))
+    for series in present:
+        print(f"Note: {series} is pooled but {exclusion_reason(series)}")
 
     report_h1(table, args)
 

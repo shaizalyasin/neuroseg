@@ -98,3 +98,69 @@ class TestSplitByLab:
 
     def test_off_rate_constant_is_not_empty(self):
         assert OFF_RATE_SERIES
+
+
+class TestExclusions:
+    """Two different reasons, deliberately not merged.
+
+    03.00's measurement is broken, so its numbers are unusable. 04.01's
+    measurement is sound and only its temporal regime differs, so its
+    numbers are valid but not poolable. Collapsing the two into one
+    "excluded" list would lose that distinction.
+    """
+
+    def test_saturated_series_is_the_dense_one(self):
+        from src.splits import SATURATED_METRIC_SERIES
+        assert SATURATED_METRIC_SERIES == ("03.00",)
+
+    def test_off_rate_series_is_separate_from_saturated(self):
+        from src.splits import OFF_RATE_SERIES, SATURATED_METRIC_SERIES
+        assert not set(OFF_RATE_SERIES) & set(SATURATED_METRIC_SERIES)
+
+    def test_reason_names_the_metric_failure(self):
+        from src.splits import exclusion_reason
+        reason = exclusion_reason("03.00")
+        assert "centroid" in reason and "0.164" in reason
+
+    def test_reason_names_the_rate_difference(self):
+        from src.splits import exclusion_reason
+        assert "Hz" in exclusion_reason("04.01")
+
+    def test_included_series_have_no_reason(self):
+        from src.splits import exclusion_reason
+        assert exclusion_reason("02.00") == ""
+
+    def test_reason_accepts_the_prefixed_name(self):
+        from src.splits import exclusion_reason
+        assert exclusion_reason("neurofinder.03.00")
+
+
+class TestAnalysisExcludesByDefault:
+
+    def test_default_exclude_matches_the_saturated_list(self):
+        """The reported result must not depend on remembering a flag."""
+        import sys
+
+        from scripts.analyse_hypotheses import parse_args
+        from src.splits import SATURATED_METRIC_SERIES
+
+        argv = sys.argv
+        sys.argv = ["analyse_hypotheses.py"]
+        try:
+            args = parse_args()
+        finally:
+            sys.argv = argv
+        assert args.exclude == list(SATURATED_METRIC_SERIES)
+        assert args.include_all is False
+
+    def test_include_all_is_available_for_inspection(self):
+        import sys
+
+        from scripts.analyse_hypotheses import parse_args
+
+        argv = sys.argv
+        sys.argv = ["analyse_hypotheses.py", "--include-all"]
+        try:
+            assert parse_args().include_all is True
+        finally:
+            sys.argv = argv

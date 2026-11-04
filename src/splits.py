@@ -29,6 +29,39 @@ HELDOUT_LABS = ("hausser", "losonczy", "harvey")
 # Keep it out of pooled results or treat it as its own condition.
 OFF_RATE_SERIES = ("04.01",)
 
+# 03.00 is excluded from the hypothesis results because the metric fails on
+# it, not because the recording is bad.
+#
+# It holds 621 neurons at 1.7007 pixels per micron, with a median labelled
+# area of 131 px, so a cell is about 12.9 px across and neighbouring cells
+# sit roughly 10 px apart. Centroid matching accepts a prediction within
+# 5 px, which is about half that spacing, so a prediction can match a
+# neighbour of the cell it actually covers. The result is centroid F1 0.923
+# against IoU-50 F1 0.164 for the same predictions: the headline metric
+# saturates while the overlap metric shows the segmentation is poor.
+#
+# Reporting either number would mislead. The recording is kept, run and
+# logged, and excluded from pooled hypothesis results with this reason
+# stated. Pass --include-all to put it back.
+SATURATED_METRIC_SERIES = ("03.00",)
+
+
+def exclusion_reason(series: str) -> str:
+    """Why a series is kept out of pooled results, or '' if it is not.
+
+    Two different problems, deliberately not merged: 03.00's *measurement* is
+    broken, while 04.01's measurement is sound and only its temporal regime
+    differs. The first makes its numbers unusable; the second makes them
+    valid but not poolable.
+    """
+    name = series_name(series)
+    if name in SATURATED_METRIC_SERIES:
+        return ("centroid matching saturates at this neuron density "
+                "(centroid F1 0.923 against IoU-50 F1 0.164)")
+    if name in OFF_RATE_SERIES:
+        return "3 Hz against 7-8 Hz elsewhere, a different temporal regime"
+    return ""
+
 DEV_SERIES = "02.00"
 
 
