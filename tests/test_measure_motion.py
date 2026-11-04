@@ -123,3 +123,63 @@ class TestColumns:
 
     def test_stride_is_recorded_so_rows_are_comparable(self):
         assert "stride" in COLUMNS
+
+
+class TestRegistrationFailures:
+    """Phase correlation can lock onto a wrong peak and return hundreds of
+    pixels on a field that never moves half a pixel. Three recordings showed
+    max displacements of 260, 273 and 232 px against p95 values near 0.4.
+    Such frames must be counted and located, not averaged into the motion
+    figure H2 is plotted against.
+    """
+
+    @staticmethod
+    def with_one_failure(n=300, bad_at=137, bad=(260.0, 20.0), seed=0):
+        shifts = np.random.default_rng(seed).normal(0, 0.15, (n, 2))
+        shifts[bad_at] = bad
+        return shifts
+
+    def test_outlier_is_counted(self):
+        stats = summarise_motion(self.with_one_failure())
+        assert stats["n_outliers"] == 1
+
+    def test_outlier_is_located(self):
+        stats = summarise_motion(self.with_one_failure(bad_at=42))
+        assert stats["max_frame"] == 42
+
+    def test_robust_statistics_are_unaffected(self):
+        clean = np.random.default_rng(0).normal(0, 0.15, (300, 2))
+        dirty = clean.copy()
+        dirty[137] = [260.0, 20.0]
+
+        before, after = summarise_motion(clean), summarise_motion(dirty)
+        # Not exactly equal: replacing one sample moves which value sits at
+        # the midpoint. The point is that a 260 px outlier shifts these by a
+        # fraction of a percent rather than dominating them.
+        assert after["median_px"] == pytest.approx(before["median_px"],
+                                                   rel=0.01)
+        assert after["p95_px"] == pytest.approx(before["p95_px"], rel=0.05)
+        assert after["p99_px"] == pytest.approx(before["p99_px"], rel=0.1)
+        assert after["max_px"] > 100 * before["max_px"]
+
+    def test_max_still_reports_the_failure(self):
+        """The outlier is flagged, not hidden."""
+        stats = summarise_motion(self.with_one_failure())
+        assert stats["max_px"] > 200
+
+    def test_a_clean_recording_has_no_outliers(self):
+        shifts = np.random.default_rng(1).normal(0, 0.15, (300, 2))
+        assert summarise_motion(shifts)["n_outliers"] == 0
+
+    def test_genuine_large_motion_is_not_flagged(self):
+        """A recording that really moves has a high p95 too, so the ratio
+        test does not fire on it."""
+        shifts = np.random.default_rng(2).normal(0, 5.0, (300, 2))
+        assert summarise_motion(shifts)["n_outliers"] == 0
+
+    def test_steady_drift_is_not_flagged(self):
+        assert summarise_motion(ramp(300, total=20.0))["n_outliers"] == 0
+
+    def test_outlier_columns_are_recorded(self):
+        assert "n_outliers" in COLUMNS and "max_frame" in COLUMNS
+        assert "p99_px" in COLUMNS

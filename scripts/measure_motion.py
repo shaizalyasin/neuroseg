@@ -41,7 +41,14 @@ DEFAULT_STRIDE = 10
 EDGE_FRACTION = 0.1
 
 COLUMNS = ("series", "lab", "rate_hz", "n_frames_total", "n_frames_measured",
-           "stride", "median_px", "p95_px", "max_px", "jitter_px", "drift_px")
+           "stride", "median_px", "p95_px", "p99_px", "max_px", "max_frame",
+           "jitter_px", "drift_px", "n_outliers")
+
+# A displacement this many times the 95th percentile is not motion. Phase
+# correlation can lock onto a wrong peak on a blank or saturated frame and
+# return a shift of hundreds of pixels on a field that never moves more than
+# half a pixel. Such frames are counted and located rather than averaged in.
+OUTLIER_RATIO = 20.0
 
 
 def parse_args():
@@ -86,12 +93,18 @@ def summarise_motion(shifts):
     drift = float(np.linalg.norm(shifts[-edge:].mean(axis=0)
                                  - shifts[:edge].mean(axis=0)))
 
+    p95 = float(np.percentile(magnitude, 95))
+    outliers = int((magnitude > OUTLIER_RATIO * max(p95, 1e-6)).sum())
+
     return {
         "median_px": float(np.median(magnitude)),
-        "p95_px": float(np.percentile(magnitude, 95)),
+        "p95_px": p95,
+        "p99_px": float(np.percentile(magnitude, 99)),
         "max_px": float(magnitude.max()),
+        "max_frame": int(np.argmax(magnitude)),
         "jitter_px": float(np.median(steps)) if steps.size else 0.0,
         "drift_px": drift,
+        "n_outliers": outliers,
     }
 
 
@@ -128,8 +141,8 @@ def main():
 
     print(f"Measuring motion on {len(args.series)} recording(s), "
           f"stride {args.stride}")
-    print(f"{'series':<8}{'lab':<10}{'median':>9}{'p95':>8}{'max':>8}"
-          f"{'jitter':>9}{'drift':>8}")
+    print(f"{'series':<8}{'lab':<10}{'median':>9}{'p95':>8}{'p99':>8}"
+          f"{'max':>10}{'jitter':>9}{'drift':>8}{'bad':>5}")
 
     rows = []
     for series in args.series:
@@ -141,8 +154,13 @@ def main():
         rows.append(row)
         print(f"{row['series']:<8}{row['lab']:<10}"
               f"{row['median_px']:>9.3f}{row['p95_px']:>8.3f}"
-              f"{row['max_px']:>8.3f}{row['jitter_px']:>9.3f}"
-              f"{row['drift_px']:>8.3f}", flush=True)
+              f"{row['p99_px']:>8.3f}{row['max_px']:>10.3f}"
+              f"{row['jitter_px']:>9.3f}{row['drift_px']:>8.3f}"
+              f"{row['n_outliers']:>5}", flush=True)
+        if row["n_outliers"]:
+            print(f"         registration failed on {row['n_outliers']} "
+                  f"frame(s); worst is measured frame {row['max_frame']} "
+                  f"(original frame ~{row['max_frame'] * row['stride']})")
 
     if not rows:
         print("Nothing measured.", file=sys.stderr)
@@ -154,7 +172,7 @@ def main():
         writer.writerows(rows)
     print(f"\nWrote {len(rows)} row(s) to {target}")
 
-    stillest = min(rows, key=lambda r: r["p95_px"])
+    stillest = min(rows, key=lambda r: (r["p95_px"], r["jitter_px"]))
     print(f"Stillest recording: {stillest['series']} "
           f"(p95 {stillest['p95_px']:.3f} px) -- the base for the H2 sweep")
     return 0
