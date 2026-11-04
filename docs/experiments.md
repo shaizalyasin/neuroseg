@@ -71,7 +71,26 @@ What is done instead:
    series at seeds 0, 1 and 2, and `scripts/check_determinism.py` compares every
    metric across them. Agreement is the expected result and is evidence that
    the pipeline reproduces exactly; disagreement would mean a stochastic step
-   had crept in, and the check is there to catch that.
+   had crept in, and the check is there to catch that. On `02.00` all five
+   conditions agree exactly across the three seeds.
+
+   **The seed is not the only axis, and the claim is narrower than "the
+   pipeline is deterministic".** Repeating the *same* configuration in a
+   different job gives slightly different Cellpose numbers: `02.00` scored
+   0.703, 0.696 and 0.7026 across three runs, with 304, 306 and 304
+   predictions. Cellpose does not read the correlation threshold, so those
+   runs differ only in which GPU they landed on, and cuDNN selects
+   convolution algorithms by benchmarking them at runtime. The temporal path
+   has no such variation: it is NumPy on the CPU and reproduces bit for bit
+   (0.6826666... in every run).
+
+   So the accurate statement is that **the temporal path is bit-exact and the
+   GPU path varies by under 0.01 F1 between runs**, which is an order of
+   magnitude smaller than the effects reported here (the smallest, H1's
+   fusion gain on held-out labs, is 0.114). Forcing deterministic cuDNN
+   kernels would remove it at a cost in speed; it is not done, because the
+   variation is measured and too small to matter, and saying so is more
+   useful than claiming an exactness the GPU does not provide.
 
 2. **Uncertainty comes from the sources that actually vary.** Across the 19
    recordings, which differ in lab, preparation, optics, density and firing
