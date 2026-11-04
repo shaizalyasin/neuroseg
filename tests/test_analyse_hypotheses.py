@@ -13,6 +13,7 @@ from src.activity import logistic_bias
 from scripts.analyse_hypotheses import (ACTIVITY_BINS, BASELINES,
                                         CONFOUNDS, confound_matrix,
                                         pooled_confounds,
+                                        report_paired_slopes,
                                         PRIMARY_FUSION, best_single,
                                         bootstrap_ci, bootstrap_slope,
                                         detected_methods, as_bool, columns,
@@ -454,3 +455,59 @@ class TestConfoundColumns:
         tables = {"00.00": [{"n_events": "1", "detected_cellpose": "True"}]}
         matrix, names = pooled_confounds(tables, ["cellpose"])
         assert matrix is None
+
+
+class Args:
+    bootstrap = 2000
+    seed = 0
+
+
+class TestPairedSlopes:
+    """The primary H3 test: one slope per recording per method, paired.
+
+    Preferred over the pooled slope because pooling mixes between-recording
+    differences into the fit. On the real data Cellpose pools to 0.71 while
+    the mean of its per-recording slopes is 0.31.
+    """
+
+    def test_reports_how_many_recordings_favour_the_temporal_method(self, capsys):
+        per_method = {"cellpose": [0.1, 0.2, 0.3],
+                      "correlation": [0.5, 0.6, 0.7]}
+        report_paired_slopes(per_method, Args())
+        out = capsys.readouterr().out
+        assert "steeper for correlation on 3 of 3" in out
+
+    def test_counts_a_reversal(self, capsys):
+        per_method = {"cellpose": [0.1, 0.9, 0.3],
+                      "correlation": [0.5, 0.2, 0.7]}
+        report_paired_slopes(per_method, Args())
+        assert "steeper for correlation on 2 of 3" in capsys.readouterr().out
+
+    def test_paired_difference_is_the_mean_of_differences(self, capsys):
+        per_method = {"cellpose": [0.2, 0.2], "correlation": [0.7, 0.7]}
+        report_paired_slopes(per_method, Args())
+        assert "0.500" in capsys.readouterr().out
+
+    def test_counts_negative_slopes_per_method(self, capsys):
+        """Cellpose has genuinely negative slopes on some recordings, and
+        that must be visible rather than averaged away."""
+        per_method = {"cellpose": [-0.6, -0.1, 0.3],
+                      "correlation": [0.7, 0.2, 0.9]}
+        report_paired_slopes(per_method, Args())
+        out = capsys.readouterr().out
+        assert "cellpose positive on 1 of 3" in out
+        assert "correlation positive on 3 of 3" in out
+
+    def test_unpaired_lengths_refuse_to_compare(self, capsys):
+        """A method unidentifiable on one recording breaks the pairing."""
+        per_method = {"cellpose": [0.1, 0.2], "correlation": [0.5]}
+        report_paired_slopes(per_method, Args())
+        assert "not paired" in capsys.readouterr().out
+
+    def test_silent_without_both_methods(self, capsys):
+        report_paired_slopes({"cellpose": [0.1, 0.2]}, Args())
+        assert capsys.readouterr().out == ""
+
+    def test_silent_when_a_method_has_no_slopes(self, capsys):
+        report_paired_slopes({"cellpose": [], "correlation": [0.5]}, Args())
+        assert capsys.readouterr().out == ""

@@ -381,6 +381,47 @@ def recall_by_activity(tables, methods, measure):
     return pooled, edges
 
 
+def report_paired_slopes(per_method, args):
+    """Compare the two methods recording by recording.
+
+    The primary test for H3, in preference to the pooled slope. Pooling all
+    neurons mixes between-recording differences into the fit: recordings
+    differ in both average activity and average detection rate, and that
+    alone bends the pooled slope -- Cellpose pools to 0.71 where the mean of
+    its per-recording slopes is 0.31. Here each recording contributes one
+    slope per method, fitted within that recording, and the two are compared
+    as a pair, so recording-level differences cancel.
+    """
+    temporal, morphological = "correlation", "cellpose"
+    if not all(per_method.get(name) for name in (temporal, morphological)):
+        return
+    if len(per_method[temporal]) != len(per_method[morphological]):
+        print()
+        print("  (slopes not paired: a method was unidentifiable on some "
+              "recording)")
+        return
+
+    first = np.asarray(per_method[temporal], dtype=float)
+    second = np.asarray(per_method[morphological], dtype=float)
+    diff = first - second
+    steeper = int((diff > 0).sum())
+
+    print()
+    describe(f"{temporal} - {morphological}, paired", diff, args)
+    print(f"  {'':<34} steeper for {temporal} on "
+          f"{steeper} of {len(diff)} recordings")
+    try:
+        from scipy.stats import binomtest, wilcoxon
+        print(f"  {'':<34} sign test p = "
+              f"{binomtest(steeper, len(diff), 0.5).pvalue:.2e}, "
+              f"wilcoxon p = {wilcoxon(diff).pvalue:.2e}")
+    except (ImportError, ValueError):
+        pass
+    for name, values in ((temporal, first), (morphological, second)):
+        print(f"  {'':<34} {name} positive on "
+              f"{int((values > 0).sum())} of {len(values)}")
+
+
 def report_h3(tables, args):
     print("\n" + "=" * 72)
     print("  H3  Is the temporal detector biased towards active neurons?")
@@ -477,6 +518,8 @@ def report_h3(tables, args):
         for method in methods:
             if per_method[method]:
                 describe(method, per_method[method], args)
+
+        report_paired_slopes(per_method, args)
 
 
 def main():
