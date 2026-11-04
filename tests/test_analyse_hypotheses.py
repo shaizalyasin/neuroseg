@@ -511,3 +511,75 @@ class TestPairedSlopes:
     def test_silent_when_a_method_has_no_slopes(self, capsys):
         report_paired_slopes({"cellpose": [], "correlation": [0.5]}, Args())
         assert capsys.readouterr().out == ""
+
+
+class TestEvidenceFeatures:
+    """Candidate predictors of temporal-channel strength.
+
+    These decide whether the evidence-sufficiency hypothesis is worth
+    building, so a miscomputed feature would send the project after the
+    wrong question.
+    """
+
+    @staticmethod
+    def rows():
+        return [
+            {"n_events": "0", "peak_dff": "0.4",
+             "detected_correlation": "False"},
+            {"n_events": "0", "peak_dff": "0.5",
+             "detected_correlation": "True"},
+            {"n_events": "5", "peak_dff": "2.1",
+             "detected_correlation": "True"},
+            {"n_events": "7", "peak_dff": "2.8",
+             "detected_correlation": "True"},
+        ]
+
+    def test_events_per_neuron_is_the_mean(self):
+        from scripts.check_evidence import activity_features
+        features = activity_features(self.rows(), 2000, 8.0)
+        assert features["events_per_neuron"] == pytest.approx(3.0)
+
+    def test_silent_fraction_counts_zero_event_neurons(self):
+        from scripts.check_evidence import activity_features
+        features = activity_features(self.rows(), 2000, 8.0)
+        assert features["fraction_silent"] == pytest.approx(0.5)
+
+    def test_rate_normalised_events_divide_by_length(self):
+        """The hypothesis is about events observed, so a long recording and
+        a short one with the same event rate must differ."""
+        from scripts.check_evidence import activity_features
+        short = activity_features(self.rows(), 1000, 8.0)
+        long = activity_features(self.rows(), 4000, 8.0)
+        assert short["events_per_neuron"] == long["events_per_neuron"]
+        assert (short["events_per_neuron_per_1000f"]
+                == pytest.approx(4 * long["events_per_neuron_per_1000f"]))
+
+    def test_duration_uses_the_recording_rate(self):
+        from scripts.check_evidence import activity_features
+        assert activity_features(self.rows(), 2000, 8.0)["duration_s"] == \
+               pytest.approx(250.0)
+
+    def test_duration_is_not_guessed_without_a_rate(self):
+        from scripts.check_evidence import activity_features
+        features = activity_features(self.rows(), 2000, None)
+        assert np.isnan(features["duration_s"])
+
+    def test_recall_on_silent_neurons_is_reported(self):
+        """A detector reading temporal evidence should miss neurons with no
+        event; whatever it still finds, it is not finding by activity."""
+        from scripts.check_evidence import activity_features
+        features = activity_features(self.rows(), 2000, 8.0)
+        assert features["recall_on_silent"] == pytest.approx(0.5)
+
+    def test_no_silent_neurons_means_no_such_column(self):
+        from scripts.check_evidence import activity_features
+        rows = [{"n_events": "3", "peak_dff": "1.0",
+                 "detected_correlation": "True"}]
+        assert "recall_on_silent" not in activity_features(rows, 100, 8.0)
+
+    def test_pearson_handles_degenerate_input(self):
+        from scripts.check_evidence import pearson
+        assert np.isnan(pearson(np.ones(10), np.arange(10.0))[0])
+        assert np.isnan(pearson([1.0, 2.0], [1.0, 2.0])[0])
+        assert pearson(np.arange(10.0), 2 * np.arange(10.0))[0] == \
+               pytest.approx(1.0)

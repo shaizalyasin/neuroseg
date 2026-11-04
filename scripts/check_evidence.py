@@ -1,0 +1,210 @@
+"""Does observed calcium activity predict how useful the temporal channel is?
+
+The premise behind replacing the motion hypothesis. H1 found that the gain
+from fusing the two detectors is predicted by the temporal detector's
+strength relative to Cellpose (r = 0.83), but not what makes that strength
+vary. The candidate answer is the amount of temporal evidence available:
+how many calcium events are actually observed per neuron, which is duration
+times event rate rather than duration alone.
+
+That matters because duration alone demonstrably does not explain it. 01.00
+is about 2250 frames and the temporal detector scores 0.591 on it, while the
+3000-frame 00.xx recordings score 0.13 to 0.36.
+
+Reads the per-neuron tables and the experiment log. No GPU, no image data,
+no new runs: if the premise fails here, the hypothesis is not worth building.
+
+    python scripts/check_evidence.py
+"""
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+
+# Running "python scripts/<name>.py" puts this directory on sys.path, not the
+# repository root, so make the project importable regardless of how it is
+# invoked or what the working directory is.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.config import output_root, warn_if_paths_unset
+from src.logger import load_runs
+from src.splits import SATURATED_METRIC_SERIES, lab_of
+from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION, as_bool,
+                                        best_single, bootstrap_ci,
+                                        latest_by_series_and_method,
+                                        load_neuron_tables)
+
+# Candidate predictors of temporal-channel strength, each computable from a
+# recording without its labels except where noted.
+PREDICTORS = (
+    ("events_per_neuron", "mean calcium events per labelled neuron"),
+    ("events_per_neuron_per_1000f", "the same, per 1000 frames"),
+    ("n_frames", "recording length in frames"),
+    ("duration_s", "recording length in seconds"),
+    ("median_peak_dff", "median peak dF/F across neurons"),
+    ("fraction_silent", "fraction of neurons with no detected event"),
+)
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Check whether observed activity predicts the temporal "
+                    "channel's usefulness")
+    parser.add_argument("--exclude", nargs="*",
+                        default=list(SATURATED_METRIC_SERIES))
+    parser.add_argument("--neurons", default=None)
+    parser.add_argument("--bootstrap", type=int, default=10000)
+    parser.add_argument("--seed", type=int, default=0)
+    return parser.parse_args()
+
+
+def activity_features(rows, n_frames, rate_hz):
+    """Per-recording summary of how much temporal evidence there was."""
+    events = np.array([float(r["n_events"]) for r in rows])
+    peaks = np.array([float(r["peak_dff"]) for r in rows])
+
+    features = {
+        "events_per_neuron": float(events.mean()),
+        "fraction_silent": float((events == 0).mean()),
+        "median_peak_dff": float(np.median(peaks)),
+        "n_frames": float(n_frames) if n_frames else float("nan"),
+        "duration_s": (float(n_frames) / rate_hz
+                       if n_frames and rate_hz else float("nan")),
+    }
+    features["events_per_neuron_per_1000f"] = (
+        features["events_per_neuron"] / n_frames * 1000.0
+        if n_frames else float("nan"))
+
+    # Recall of the temporal detector on neurons that showed no event at all.
+    # If temporal evidence is what the method uses, these should be the ones
+    # it misses, and a method that still finds them is finding them by
+    # something other than activity.
+    silent = events == 0
+    if silent.any() and "detected_correlation" in rows[0]:
+        found = np.array([as_bool(r["detected_correlation"]) for r in rows])
+        features["recall_on_silent"] = float(found[silent].mean())
+    return features
+
+
+def frames_and_rate(records, series):
+    """Frame count and rate for a series, from its newest logged run."""
+    best = None
+    for record in records:
+        if record.get("dataset") != series:
+            continue
+        if best is None or record.get("timestamp", "") >= best.get(
+                "timestamp", ""):
+            best = record
+    if best is None:
+        return None, None
+    frames = best.get("n_frames_loaded") or best.get("n_frames_total")
+    try:
+        return int(frames), float(best.get("rate_hz") or 0) or None
+    except (TypeError, ValueError):
+        return None, None
+
+
+def pearson(x, y):
+    """Correlation and a two-sided p-value, without a scipy dependency."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    keep = np.isfinite(x) & np.isfinite(y)
+    x, y = x[keep], y[keep]
+    if x.size < 3 or np.ptp(x) == 0 or np.ptp(y) == 0:
+        return float("nan"), float("nan"), int(x.size)
+    r = float(np.corrcoef(x, y)[0, 1])
+    try:
+        from scipy.stats import pearsonr
+        return r, float(pearsonr(x, y).pvalue), int(x.size)
+    except ImportError:
+        return r, float("nan"), int(x.size)
+
+
+def main():
+    args = parse_args()
+    warn_if_paths_unset()
+    exclude = set(args.exclude)
+
+    records = load_runs()
+    if not records:
+        print("No logged runs found.", file=sys.stderr)
+        return 1
+
+    scores = latest_by_series_and_method(records, "f1_centroid")
+    directory = Path(args.neurons) if args.neurons else output_root()
+    tables = load_neuron_tables(directory, exclude, records)
+    if not tables:
+        print("No per-neuron tables found.", file=sys.stderr)
+        return 1
+
+    rows = {}
+    for series, neurons in sorted(tables.items()):
+        if series in exclude or series not in scores:
+            continue
+        found = scores[series]
+        if not all(m in found for m in BASELINES):
+            continue
+        n_frames, rate_hz = frames_and_rate(records, series)
+        entry = activity_features(neurons, n_frames, rate_hz)
+        entry["ratio"] = found["correlation"] / found["cellpose"]
+        entry["correlation_f1"] = found["correlation"]
+        entry["cellpose_f1"] = found["cellpose"]
+        best = best_single(found)
+        entry["gain"] = (found[PRIMARY_FUSION] - best
+                         if PRIMARY_FUSION in found and best else float("nan"))
+        rows[series] = entry
+
+    if len(rows) < 3:
+        print(f"Only {len(rows)} recording(s) with both tables and scores.",
+              file=sys.stderr)
+        return 1
+
+    print(f"{len(rows)} recordings with per-neuron tables and scores")
+    print(f"\n{'series':<8}{'lab':<10}{'frames':>8}{'ev/neuron':>11}"
+          f"{'silent':>8}{'corr F1':>9}{'ratio':>7}{'gain':>8}")
+    for series, entry in rows.items():
+        print(f"  {series:<6}{lab_of(series):<10}"
+              f"{entry['n_frames']:>8.0f}{entry['events_per_neuron']:>11.2f}"
+              f"{entry['fraction_silent']:>8.2f}"
+              f"{entry['correlation_f1']:>9.3f}{entry['ratio']:>7.2f}"
+              f"{entry['gain']:>+8.3f}")
+
+    for target, label in (("correlation_f1", "temporal detector F1"),
+                          ("ratio", "temporal strength relative to Cellpose"),
+                          ("gain", "fusion gain over the best single method")):
+        print("\n" + "-" * 68)
+        print(f"  Predicting {label}")
+        print("-" * 68)
+        print(f"  {'predictor':<30}{'r':>8}{'p':>10}{'n':>5}")
+        outcome = [entry[target] for entry in rows.values()]
+        ranked = []
+        for name, description in PREDICTORS:
+            r, p, n = pearson([entry[name] for entry in rows.values()],
+                              outcome)
+            ranked.append((abs(r) if np.isfinite(r) else -1, name, r, p, n))
+            print(f"  {name:<30}{r:>8.3f}{p:>10.4f}{n:>5}")
+        ranked.sort(reverse=True)
+        if ranked and ranked[0][0] >= 0:
+            _, name, r, p, _ = ranked[0]
+            print(f"  strongest: {name} (r = {r:+.3f}, p = {p:.4f})")
+
+    silent = [entry["recall_on_silent"] for entry in rows.values()
+              if "recall_on_silent" in entry]
+    if silent:
+        print("\n" + "-" * 68)
+        print("  Temporal detector's recall on neurons with no detected event")
+        print("-" * 68)
+        mean, low, high = bootstrap_ci(silent, n=args.bootstrap,
+                                       seed=args.seed)
+        print(f"  mean {mean:.3f}  [{low:.3f}, {high:.3f}]  "
+              f"over {len(silent)} recordings")
+        print("  (a detector reading temporal evidence should miss these; "
+              "whatever\n   it still finds, it is not finding by activity)")
+
+    print("\n" + "=" * 68)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
