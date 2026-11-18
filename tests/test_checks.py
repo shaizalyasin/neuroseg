@@ -1,9 +1,12 @@
 """Tests for the two checks that close H1 and H3.
 
 H1's open item is whether anything computable without labels predicts the
-fusion gain; H3's is why a morphological detector is activity-biased at all.
-Both answers are read off these functions, so a wrong one would decide a
+fusion gain, which is read off these functions: a wrong one would decide a
 hypothesis incorrectly rather than merely report a bad number.
+
+H3's open item -- why a morphological detector is activity-biased at all -- is
+no longer answered here. See `TestMediation` below and
+`tests/test_check_projection.py`.
 """
 
 import numpy as np
@@ -200,12 +203,19 @@ class TestRegionMeans:
 
 
 class TestMediation:
-    """The inference H3's answer rests on.
+    """How `logistic_bias` behaves when a mediator is planted deliberately.
 
-    If a morphological detector's activity bias is inherited from its input --
-    active neurons being brighter in a time average -- then holding its own
-    probability map fixed should flatten the slope. A direct dependence on
-    activity should survive.
+    These fix the fitting behaviour and nothing more. They were written when
+    the adjustment in `check_visibility.py` was believed to identify H3's
+    mechanism, and they do show that a planted mediator collapses the slope
+    while a planted direct effect survives.
+
+    What they cannot show, because the data here are planted, is the converse:
+    on the real recordings the slope collapses just as hard where activity and
+    visibility are uncorrelated and there is nothing to mediate. Cellpose's
+    probability map is a common effect of activity and morphology, so holding
+    it fixed drives the coefficient down by itself. H3's mechanism is settled
+    by `check_projection.py`, which manipulates the projection instead.
     """
 
     @staticmethod

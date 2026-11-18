@@ -277,11 +277,23 @@ available. Do not remove it.
 
 **Out of memory.** Peak is about 16 GB for a full series: the raw stack and
 the dF/F stack are both live, since the raw one is still needed for the
-projections and the traces. The job scripts request `--mem=32G`, because a
-default allocation was OOM killed at 20.7 GiB. Raise it further if a larger
-recording appears, or run fewer array tasks at once with
-`sbatch.tinygpu --array=0-18%4 jobs/run_all.sh`, which limits it to 4
-concurrent tasks.
+projections and the traces.
+
+`--mem` is **not** the lever here. TinyGPU allocates RAM in proportion to the
+GPUs requested and rejects the flag, so none of the job scripts set it and one
+GPU's share — about 20 GB observed — is what a task has to fit. That is why
+summary statistics are taken on subsamples rather than whole stacks: a
+`np.percentile` over a full stack would allocate another 8 GB at exactly the
+wrong moment.
+
+If a task is still killed, run fewer at once rather than asking for more
+memory per task:
+
+```bash
+sbatch.tinygpu --array=0-18%4 jobs/run_all.sh
+```
+
+which limits it to 4 concurrent tasks.
 
 **`No Neurofinder series 'XX.XX' under ...`.** `NEUROSEG_DATA` is wrong, or the
 series directory does not contain `images/`. The error message lists the paths

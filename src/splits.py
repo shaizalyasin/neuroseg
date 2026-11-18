@@ -45,6 +45,38 @@ OFF_RATE_SERIES = ("04.01",)
 # stated. Pass --include-all to put it back.
 SATURATED_METRIC_SERIES = ("03.00",)
 
+# How each series was labelled, which is not the same question as which lab
+# recorded it. From the Neurofinder benchmark's own description:
+#
+#   "For the 00 data, labels are derived from an anatomical marker that
+#   indicates the precise location of each neuron and includes neurons with no
+#   activity. For the 01, 02, 03, 04 data, labels were hand drawn or manually
+#   curated, using the raw data and various summary statistics, some of which
+#   are biased towards active neurons."
+#
+# This matters for every claim about activity. An anatomical label set spans
+# the full activity range, silent neurons included; a hand-drawn one is
+# truncated at the point an annotator could still see the cell. A relationship
+# measured on activity therefore has a different range available to it in each
+# group, so the two must be reported separately rather than pooled.
+#
+# It also confounds the lab split: the training labs are 12 anatomically
+# labelled recordings plus 2 hand drawn, the held-out labs are 4 hand drawn.
+ANATOMICAL_LABEL_SERIES = tuple(f"00.{i:02d}" for i in range(12))
+
+
+def label_protocol(series: str) -> str:
+    """'anatomical' or 'hand_drawn' for a series.
+
+    Named after what the benchmark documents, not after what we measured.
+    03.00 is documented as hand drawn yet has the highest silent fraction of
+    all 19 (0.370), so our own measurements and the documentation disagree
+    about it; the documentation is what this reports.
+    """
+    name = series_name(series)
+    return ("anatomical" if name in ANATOMICAL_LABEL_SERIES
+            else "hand_drawn")
+
 
 def exclusion_reason(series: str) -> str:
     """Why a series is kept out of pooled results, or '' if it is not.

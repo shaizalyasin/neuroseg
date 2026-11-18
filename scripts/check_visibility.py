@@ -1,27 +1,47 @@
-"""Why is Cellpose activity-biased at all? H3's one open question.
+"""Is the mean projection activity-blind? A premise, not H3's mechanism.
 
 H3 found both detectors biased towards active neurons, the temporal one about
-2.5 times more steeply. The temporal bias is expected. Cellpose reads a mean
-projection and should be activity-blind, yet its slope is positive on 15 of 18
-recordings and its pooled interval excludes zero. Cell area and trace noise do
-not explain it.
+2.5 times more steeply. Cellpose reads a time projection and should be
+activity-blind, yet its slope is positive on 15 of 18 recordings.
 
-The candidate explanation: the mean projection is not activity-blind. A neuron
-that fires more often is brighter in a time average, so a morphological
-detector inherits some activity dependence through its input. If that is the
-mechanism, then Cellpose's own probability map should already encode it --
-active neurons should look more like cells to Cellpose -- and controlling for
-that probability should flatten its activity slope.
+Step 1 here measures the premise behind the obvious explanation: whether a
+neuron that fires more is in fact brighter where Cellpose looks. That is worth
+measuring and the answer is interesting -- it depends entirely on how the
+recording was labelled.
 
-The correlation detector is the control. Its bias is not supposed to be
-mediated by Cellpose's probability map, so its slope should survive.
+Step 2 ONCE CLAIMED MORE THAN IT CAN. It was written to test the mechanism by
+adjustment: hold Cellpose's own probability map fixed, refit the activity
+slope, and read a collapse as the bias having been inherited through the
+input. That inference does not hold, and this script's own output is what
+showed it. On the six hand-drawn recordings activity and visibility are
+uncorrelated (+0.007 [-0.062, +0.072]), so there is nothing for visibility to
+mediate -- and Cellpose's slope still moved by -0.902.
+
+Two reasons, both fatal to the inference:
+
+- The probability map is a common effect of activity and morphology. Holding
+  it fixed, a more active neuron must be morphologically weaker, so less
+  likely to be segmented. The conditioning manufactures a negative
+  coefficient whether or not any mediation exists.
+- The original fit pooled every neuron from every recording into one model,
+  with a raw probability map as a covariate. That map is a network output
+  whose scale differs per image, so pooling let it absorb between-recording
+  variance and move the activity coefficient freely.
+
+The second problem is fixed below: the fits are now per recording and paired,
+like every other result in this project that survived, and visibility is
+standardised within each recording. The first problem cannot be fixed by
+adjustment at all. So step 2 is kept as a descriptive diagnostic and no longer
+as an answer.
+
+H3's mechanism is settled by `check_projection.py`, which changes the input
+instead of conditioning on it.
 
 Runs offline from saved maps and the per-neuron tables. No image data, no GPU.
 
     python scripts/check_visibility.py
 """
 import argparse
-import csv
 import json
 import sys
 from pathlib import Path
@@ -34,24 +54,31 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.activity import logistic_bias
-from src.config import (neurofinder_path, output_root, warn_if_paths_unset)
+from src.config import neurofinder_path, output_root, warn_if_paths_unset
 from src.logger import load_runs
 from src.regions import regions_from_json
-from src.splits import SATURATED_METRIC_SERIES
-from scripts.analyse_hypotheses import (as_bool, bootstrap_ci,
-                                        load_neuron_tables)
+from src.splits import SATURATED_METRIC_SERIES, label_protocol
+from scripts.analyse_hypotheses import as_bool, bootstrap_ci
+from scripts.check_projection import columns_from, tables_by_projection
 
 MEASURE = "n_events"
+METHODS = ("cellpose", "correlation")
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Test whether Cellpose's activity bias is mediated by "
-                    "its own probability map")
+        description="Measure whether the projection Cellpose reads carries "
+                    "activity information")
     parser.add_argument("--exclude", nargs="*",
                         default=list(SATURATED_METRIC_SERIES))
     parser.add_argument("--measure", default=MEASURE,
                         choices=("n_events", "peak_dff"))
+    parser.add_argument("--projection", default="mean",
+                        choices=("mean", "max"),
+                        help="Which runs to read. The saved probability maps "
+                             "come from the mean-projection runs, so pairing "
+                             "them with another projection's detections "
+                             "would compare two different runs")
     parser.add_argument("--maps", default=None,
                         help="Directory of cellprob_*.npy "
                              "(default: <output root>/maps)")
@@ -87,11 +114,31 @@ def load_visibility(directory, series):
     return region_means(np.load(path), regions)
 
 
-def columns_from(rows, measure, method):
-    activity = np.array([float(row[measure]) for row in rows], dtype=float)
-    found = np.array([as_bool(row[f"detected_{method}"]) for row in rows],
-                     dtype=bool)
-    return activity, found
+def standardised(values):
+    """Zero mean, unit spread, within this recording.
+
+    A raw probability map is a network output whose scale differs from image
+    to image, so the same number means different things in two recordings.
+    Standardising within a recording is what makes a covariate slope
+    comparable across them -- and is the step whose absence let the pooled
+    version of this test go wrong.
+    """
+    values = np.asarray(values, dtype=float)
+    spread = float(np.nanstd(values))
+    if not np.isfinite(spread) or spread == 0:
+        return None
+    return (values - float(np.nanmean(values))) / spread
+
+
+def slope_with(activity, found, covariates=None):
+    """Activity slope for one recording, or NaN where not identifiable."""
+    if found.all() or not found.any():
+        return float("nan")
+    try:
+        fit = logistic_bias(activity, found, covariates=covariates)
+    except (ValueError, np.linalg.LinAlgError):
+        return float("nan")
+    return float(fit["slope"])
 
 
 def main():
@@ -99,96 +146,144 @@ def main():
     warn_if_paths_unset()
     exclude = set(args.exclude)
 
-    directory = Path(args.maps) if args.maps else output_root() / "maps"
-    records = load_runs()
-    tables = load_neuron_tables(
-        Path(args.maps).parent if args.maps else output_root(),
-        exclude, records)
+    maps_dir = (Path(args.maps) if args.maps
+                else output_root() / "maps")
+    neurons_dir = Path(args.maps).parent if args.maps else output_root()
+
+    by_projection = tables_by_projection(load_runs(), neurons_dir, exclude)
+    tables = {series: rows for (series, projection), rows
+              in by_projection.items() if projection == args.projection}
     if not tables:
-        print("No per-neuron tables found.", file=sys.stderr)
+        print(f"No per-neuron table from a {args.projection}-projection run.",
+              file=sys.stderr)
         return 1
 
-    pooled = {"activity": [], "visibility": [], "cellpose": [],
-              "correlation": [], "area": [], "noise": []}
-    per_series = []
+    rows = []
     missing = []
-
-    for series, rows in sorted(tables.items()):
-        visibility = load_visibility(directory, series)
+    for series, table in sorted(tables.items()):
+        visibility = load_visibility(maps_dir, series)
         if visibility is None:
             missing.append(series)
             continue
-        if len(visibility) != len(rows):
+        if len(visibility) != len(table):
             print(f"  {series}: {len(visibility)} regions against "
-                  f"{len(rows)} table rows; skipping", file=sys.stderr)
+                  f"{len(table)} table rows; skipping", file=sys.stderr)
             continue
 
-        activity, found_cell = columns_from(rows, args.measure, "cellpose")
-        _, found_corr = columns_from(rows, args.measure, "correlation")
+        scaled = standardised(visibility)
+        if scaled is None:
+            print(f"  {series}: probability map has no spread; skipping",
+                  file=sys.stderr)
+            continue
 
-        pooled["activity"].append(activity)
-        pooled["visibility"].append(visibility)
-        pooled["cellpose"].append(found_cell)
-        pooled["correlation"].append(found_corr)
-        pooled["area"].append(
-            np.array([float(r["area_px"]) for r in rows]))
-        pooled["noise"].append(
-            np.array([float(r["noise_sigma"]) for r in rows]))
-
+        activity, _ = columns_from(table, args.measure, METHODS[0])
         keep = np.isfinite(activity) & np.isfinite(visibility)
-        r = (float(np.corrcoef(activity[keep], visibility[keep])[0, 1])
-             if keep.sum() > 2 and np.ptp(activity[keep]) > 0 else float("nan"))
-        per_series.append((series, r, len(rows)))
+        correlation = (float(np.corrcoef(activity[keep],
+                                         visibility[keep])[0, 1])
+                       if keep.sum() > 2 and np.ptp(activity[keep]) > 0
+                       else float("nan"))
+
+        area = np.array([float(r["area_px"]) for r in table])
+        noise = np.array([float(r["noise_sigma"]) for r in table])
+        base = np.column_stack([area, noise])
+        full = np.column_stack([area, noise, scaled])
+
+        entry = {"series": series, "protocol": label_protocol(series),
+                 "n": len(table), "r_visibility": correlation}
+        for method in METHODS:
+            _, found = columns_from(table, args.measure, method)
+            plain = slope_with(activity, found)
+            adjusted = slope_with(activity, found, base)
+            held = slope_with(activity, found, full)
+            entry[f"{method}_plain"] = plain
+            entry[f"{method}_adjusted"] = adjusted
+            entry[f"{method}_held"] = held
+            entry[f"{method}_change"] = held - adjusted
+        rows.append(entry)
 
     if missing:
         print(f"  No cellprob map for: {', '.join(missing)}", file=sys.stderr)
-    if not per_series:
+    if not rows:
         print("No recording had both a probability map and a table.",
               file=sys.stderr)
         return 1
 
-    stacked = {key: np.concatenate(value) for key, value in pooled.items()}
-    n = stacked["activity"].size
-    print(f"{len(per_series)} recordings, {n} labelled neurons")
+    total = sum(entry["n"] for entry in rows)
+    print(f"\n{len(rows)} recordings, {total} labelled neurons, "
+          f"{args.projection} projection")
     print(f"Activity measured as {args.measure}")
 
-    print("\n" + "-" * 68)
-    print("  Step 1. Are active neurons more visible to Cellpose?")
-    print("-" * 68)
-    print(f"  {'series':<8}{'r(activity, cellprob)':>24}{'neurons':>10}")
-    for series, r, count in per_series:
-        print(f"  {series:<8}{r:>24.3f}{count:>10}")
-    values = [r for _, r, _ in per_series if np.isfinite(r)]
+    print("\n" + "-" * 74)
+    print("  Step 1. Are active neurons brighter where Cellpose looks?")
+    print("-" * 74)
+    print(f"  {'series':<8}{'protocol':<12}{'r(activity, cellprob)':>23}"
+          f"{'neurons':>10}")
+    for entry in rows:
+        print(f"  {entry['series']:<8}{entry['protocol']:<12}"
+              f"{entry['r_visibility']:>23.3f}{entry['n']:>10}")
+
+    values = [entry["r_visibility"] for entry in rows
+              if np.isfinite(entry["r_visibility"])]
     mean, low, high = bootstrap_ci(values, n=args.bootstrap, seed=args.seed)
-    print(f"\n  mean across recordings {mean:+.3f}  [{low:+.3f}, {high:+.3f}]"
-          f"  positive on {sum(v > 0 for v in values)} of {len(values)}")
-    print("  (if positive, the mean projection is not activity-blind: a "
-          "neuron\n   that fires more is brighter in a time average)")
+    print(f"\n  all recordings {mean:+.3f}  [{low:+.3f}, {high:+.3f}]"
+          f"   positive on {sum(v > 0 for v in values)} of {len(values)}")
 
-    print("\n" + "-" * 68)
-    print("  Step 2. Does that explain each detector's activity slope?")
-    print("-" * 68)
-    print(f"  {'method':<14}{'slope':>8}{'+ area, noise':>15}"
-          f"{'+ visibility':>14}{'change':>9}")
-    base_covariates = np.column_stack([stacked["area"], stacked["noise"]])
-    full_covariates = np.column_stack([stacked["area"], stacked["noise"],
-                                       stacked["visibility"]])
-    for method in ("cellpose", "correlation"):
-        found = stacked[method]
-        plain = logistic_bias(stacked["activity"], found)["slope"]
-        partial = logistic_bias(stacked["activity"], found,
-                                covariates=base_covariates)["slope"]
-        full = logistic_bias(stacked["activity"], found,
-                             covariates=full_covariates)["slope"]
-        print(f"  {method:<14}{plain:>8.3f}{partial:>15.3f}"
-              f"{full:>14.3f}{full - partial:>+9.3f}")
+    groups = {}
+    for entry in rows:
+        if np.isfinite(entry["r_visibility"]):
+            groups.setdefault(entry["protocol"], []).append(
+                entry["r_visibility"])
+    if len(groups) > 1:
+        for protocol, group in sorted(groups.items()):
+            mean, low, high = bootstrap_ci(group, n=args.bootstrap,
+                                           seed=args.seed)
+            print(f"  {protocol:<14}{mean:+.3f}  [{low:+.3f}, {high:+.3f}]"
+                  f"   {len(group)} recordings")
+        print("\n  The split is the finding. An anatomical label set includes"
+              "\n  silent neurons, so activity spans its full range and the"
+              "\n  coupling to brightness is visible. A hand-drawn set stops"
+              "\n  where an annotator could no longer see the cell, which"
+              "\n  truncates the range and flattens the correlation.")
 
-    print("\n  Reading it: Cellpose's slope collapsing once its own "
-          "probability\n  map is held fixed means its bias is inherited from "
-          "its input, not\n  from activity directly. The correlation "
-          "detector is the control --\n  its slope should survive.")
+    print("\n" + "-" * 74)
+    print("  Step 2. DIAGNOSTIC ONLY -- holding visibility fixed")
+    print("-" * 74)
+    print(f"  {'series':<8}{'cellpose':>10}{'+ vis':>9}{'change':>9}"
+          f"{'  |':>3}{'correlation':>13}{'+ vis':>9}{'change':>9}")
+    for entry in rows:
+        print(f"  {entry['series']:<8}"
+              f"{entry['cellpose_adjusted']:>10.3f}"
+              f"{entry['cellpose_held']:>9.3f}"
+              f"{entry['cellpose_change']:>+9.3f}"
+              f"{'  |':>3}"
+              f"{entry['correlation_adjusted']:>13.3f}"
+              f"{entry['correlation_held']:>9.3f}"
+              f"{entry['correlation_change']:>+9.3f}")
 
-    print("\n" + "=" * 68)
+    print()
+    for method in METHODS:
+        changes = [entry[f"{method}_change"] for entry in rows
+                   if np.isfinite(entry[f"{method}_change"])]
+        if not changes:
+            continue
+        mean, low, high = bootstrap_ci(changes, n=args.bootstrap,
+                                       seed=args.seed)
+        print(f"  {method:<12} change {mean:>+8.3f}  [{low:+.3f}, {high:+.3f}]"
+              f"   negative on {sum(c < 0 for c in changes)} "
+              f"of {len(changes)}")
+
+    print("\n  Do not read a collapse here as the bias having been inherited.")
+    print("  Cellpose's probability map is a common effect of activity and")
+    print("  morphology, so holding it fixed makes a more active neuron the")
+    print("  morphologically weaker one and drives the coefficient down on")
+    print("  its own. On the hand-drawn recordings, where activity and")
+    print("  visibility are uncorrelated and there is nothing to mediate,")
+    print("  the collapse happens anyway. The numbers describe the fit; they")
+    print("  do not identify the mechanism.")
+    print("\n  H3's mechanism: scripts/check_projection.py, which changes the")
+    print("  projection rather than conditioning on what it produced.")
+
+    print("\n" + "=" * 74)
     return 0
 
 
