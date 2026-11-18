@@ -58,12 +58,23 @@ The prescribed minimum is three seeds per experiment. That rule exists for
 pipelines with a stochastic component — weight initialisation, data shuffling,
 dropout — where seed-to-seed spread is the natural error bar.
 
-**This pipeline has no such component.** There is no training. Motion
-correction, background subtraction, dF/F, the correlation map and Cellpose
-inference are all deterministic functions of their input, and no random
-number generator is consumed anywhere in `src/`. Three seeds would therefore
-produce three byte-identical rows, and reporting their spread as an
-uncertainty estimate would be reporting zero.
+**The detection pipeline has no such component.** There is no training.
+Motion correction, background subtraction, dF/F, the correlation map and
+Cellpose inference are all deterministic functions of their input. Three
+seeds on a detection run therefore produce three byte-identical rows, and
+reporting their spread as an uncertainty estimate would be reporting zero.
+
+**H2 adds stages that do.** Synthetic motion is drawn from a seeded generator
+in `src/perturb.py`, and a self-supervised denoiser has weight initialisation
+and data shuffling of its own. So the claim is not that this project is
+deterministic; it is that the detection stages are, and that the stages which
+are not are confined to the input and are seeded explicitly. A run's
+`motion_seed` is logged separately from its `seed` for exactly that reason:
+the two mean different things, and only the first varies anything.
+
+The chance-calibrated correlation threshold also consumes a generator, in
+`null_threshold`. It is opt-in and not used by the default `q88` threshold,
+but a run that selects it is seeded like any other.
 
 What is done instead:
 
@@ -97,9 +108,13 @@ What is done instead:
    rate; and within a recording, by bootstrapping over neurons, since the
    neurons are the sampling unit for precision and recall.
 
-3. **Seeds become meaningful for the motion sweep**, where synthetic motion is
-   generated randomly at each amplitude. There, several seeds per amplitude
-   are genuinely needed and are used.
+3. **Seeds are a real error bar for the motion sweep**, where synthetic
+   motion is drawn at each amplitude. `jobs/run_motion.sh` runs three seeds
+   per amplitude for that reason. Its zero-amplitude point is the exception
+   and is the more useful one: with nothing injected the seeds cannot differ,
+   so the spread there measures GPU non-determinism instead, which is the
+   floor the rest of the curve has to be read against. A drop smaller than
+   the spread at zero is not a drop.
 
 The seed is recorded on every row regardless, so the log is complete and the
 determinism claim is checkable from it.
@@ -118,6 +133,10 @@ determinism claim is checkable from it.
 | `n_frames_loaded`, `n_frames_total` | a cap is visible, never implicit |
 | `rate_hz` | from the recording's `info.json`, never assumed |
 | `motion_correct`, `background_stage`, `dff_baseline`, `dff_window_seconds` | preprocessing, frozen across conditions |
+| `perturbation` | `none`, `motion`, `movie` or `movie+motion`: what was done to the input before any detection stage saw it |
+| `motion_jitter_px`, `motion_drift_px`, `motion_kind`, `motion_seed` | the injected motion, in the units `scripts/measure_motion.py` reports on the real recordings. Blank, not zero, on a run with no motion stage |
+| `motion_recovery` | fraction of the injected displacement that motion correction removed; says whether correction held or broke down |
+| `movie_source` | the stack that replaced the series' own images, for denoised runs |
 | `projection`, `cp_model`, `cp_diameter` | morphology detector settings |
 | `corr_threshold`, `corr_min_area`, `corr_max_area` | temporal detector settings |
 | `precision_centroid`, `recall_centroid`, `f1_centroid` | headline scores |
