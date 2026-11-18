@@ -1,0 +1,129 @@
+#!/bin/bash -l
+#SBATCH --job-name=neuroseg-motion
+#SBATCH --gres=gpu:1
+#SBATCH --partition=work
+#SBATCH --time=03:00:00
+#SBATCH --export=NONE
+#SBATCH --array=0-44
+#SBATCH --output=logs/%x-%A_%a.out
+#
+# H2b: does motion degrade temporal evidence faster than morphological
+# evidence, and do its two components damage different things?
+#
+#   sbatch.tinygpu jobs/run_motion.sh
+#
+# Jitter and drift are injected separately, not as one amplitude. They are
+# different perturbations: jitter breaks a pixel's time series, which is what
+# the correlation map reads, while drift smears a time projection, which is
+# what Cellpose reads. Injecting them together would measure their sum and
+# answer neither question.
+#
+# Amplitudes are in the units scripts/measure_motion.py reports on the real
+# recordings, so each point can be placed against them rather than being an
+# arbitrary pixel count. 0 is the unperturbed run: the code skips resampling
+# entirely at zero, so that point equals the clean run exactly rather than
+# nearly.
+#
+# Three seeds per amplitude. This is the one stage of the pipeline with a
+# random component, so here seed spread is a real error bar -- unlike the
+# rest of the pipeline, where it would be reporting zero. See docs/experiments.md.
+#
+# One recording, not all 19. The comparison is within a recording, between
+# amplitudes, so a second recording adds a second curve rather than more
+# evidence for the first. 02.00 is the development set: 8000 frames, the most
+# timepoints of any series, which is what the temporal detector needs to be
+# given a fair chance before motion is added.
+#
+# The zero point is run once, not once per component: with nothing injected
+# the two components are the same run, and the code skips resampling at zero
+# so it is the same run as a clean one too. Its three seeds therefore measure
+# GPU non-determinism rather than motion, which is exactly the floor the
+# curve needs to be read against -- a drop smaller than the spread at zero is
+# not a drop.
+#
+# 3 zero + 2 components x 7 amplitudes x 3 seeds = 45 tasks, indices 0-44.
+#
+# No --mem: TinyGPU allocates RAM per GPU and rejects the flag.
+#
+# When the array finishes:
+#
+#   python -c "from src.logger import rebuild_experiments_csv as r; r()"
+#   python scripts/analyse_perturbation.py
+
+set -euo pipefail
+
+SERIES="${MOTION_SERIES:-02.00}"
+
+# Measured on the real recordings: median frame-to-frame step runs to about
+# 0.6 px and net drift to about 12 px across the 19. The sweep starts below
+# the quietest and ends well past the worst, so the curve covers both the
+# regime the data actually sit in and the regime where correction fails.
+JITTER_LEVELS=(0.25 0.5 1.0 2.0 4.0 8.0 16.0)
+DRIFT_LEVELS=(1.0 2.0 4.0 8.0 16.0 32.0 64.0)
+SEEDS=(0 1 2)
+
+# The whole sweep as an explicit list, built once and indexed into. Modular
+# arithmetic over three nested factors is the kind of thing that silently
+# runs the wrong condition and still reports a number.
+PLAN=()
+for SEED_VALUE in "${SEEDS[@]}"; do
+    PLAN+=("both:0.0:0.0:${SEED_VALUE}")
+done
+for LEVEL in "${JITTER_LEVELS[@]}"; do
+    for SEED_VALUE in "${SEEDS[@]}"; do
+        PLAN+=("jitter:${LEVEL}:0.0:${SEED_VALUE}")
+    done
+done
+for LEVEL in "${DRIFT_LEVELS[@]}"; do
+    for SEED_VALUE in "${SEEDS[@]}"; do
+        PLAN+=("drift:0.0:${LEVEL}:${SEED_VALUE}")
+    done
+done
+
+INDEX="${SLURM_ARRAY_TASK_ID:?This script must be submitted as an array job}"
+if (( INDEX < 0 || INDEX >= ${#PLAN[@]} )); then
+    echo "Array index ${INDEX} is outside 0-$(( ${#PLAN[@]} - 1 ))" >&2
+    exit 1
+fi
+
+IFS=: read -r KIND JITTER DRIFT SEED <<< "${PLAN[$INDEX]}"
+
+module load python/3.12-conda
+
+export NEUROSEG_DATA="${WORK}/neuroseg/data"
+export NEUROSEG_OUTPUT="${WORK}/neuroseg/output"
+
+cd "${WORK}/neuroseg/code"
+
+echo "host        : $(hostname)"
+echo "job         : ${SLURM_ARRAY_JOB_ID:-none} task ${INDEX}"
+echo "series      : ${SERIES}"
+echo "component   : ${KIND}"
+echo "jitter      : ${JITTER} px"
+echo "drift       : ${DRIFT} px"
+echo "motion seed : ${SEED}"
+echo "commit      : $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+echo "started     : $(date --iso-8601=seconds)"
+echo
+
+python scripts/preflight.py --series "${SERIES}" --quick
+echo
+
+# --fusion none: this compares the two evidence sources against each other
+# under motion, and the fused conditions are not part of that comparison.
+python -u main.py \
+    --series "${SERIES}" \
+    --method both \
+    --fusion none \
+    --projection mean \
+    --motion-kind "${KIND}" \
+    --motion-jitter "${JITTER}" \
+    --motion-drift "${DRIFT}" \
+    --motion-seed "${SEED}" \
+    --gpu \
+    --hypothesis h2b \
+    --seed 0 \
+    --notes "motion sweep, ${KIND} jitter=${JITTER} drift=${DRIFT} seed=${SEED}"
+
+echo
+echo "finished    : $(date --iso-8601=seconds)"

@@ -18,9 +18,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from src.config import output_root
-from src.data_loading import load_neurofinder, frame_rate, summarise
+from src.data_loading import (frame_rate, load_data, load_neurofinder,
+                              summarise)
 from src.data_preprocessing import (BACKGROUND_STAGE, DFF_WINDOW_SECONDS,
-                                    motion_correct, preprocess)
+                                    frame_displacements, motion_correct,
+                                    preprocess)
+from src.perturb import (MOTION_KINDS, apply_shifts, recovery_fraction,
+                         synthetic_shifts)
 from src.evaluate import score
 from src.fuse import fuse_decision, fuse_scores, fusion_channels, projections
 from src.logger import log_run, new_uid, snr_summary
@@ -53,6 +57,40 @@ def parse_args():
     parser.add_argument("--output-dir", default=None,
                         help="Defaults to NEUROSEG_OUTPUT, else ./results")
     parser.add_argument("--no-motion-correct", action="store_true")
+
+    # H2: the input is changed and every detection stage is left alone, so a
+    # recording is compared with itself. Motion degrades the input, a
+    # denoised movie improves it; both enter here and nowhere else.
+    parser.add_argument("--motion-jitter", type=float, default=0.0,
+                        metavar="PX",
+                        help="Inject synthetic frame-to-frame motion of this "
+                             "median step, in pixels. Measured the way "
+                             "scripts/measure_motion.py measures the real "
+                             "recordings, so a sweep can be placed against "
+                             "them. 0 injects nothing and leaves the stack "
+                             "untouched rather than resampling it")
+    parser.add_argument("--motion-drift", type=float, default=0.0,
+                        metavar="PX",
+                        help="Inject synthetic drift of this net end-to-end "
+                             "displacement, in pixels")
+    parser.add_argument("--motion-kind", default="both", choices=MOTION_KINDS,
+                        help="'jitter' and 'drift' inject one component "
+                             "alone, which is how the two are told apart: "
+                             "jitter breaks a pixel's time series while "
+                             "drift smears a projection. 'constant' shifts "
+                             "every frame alike, isolating what resampling "
+                             "itself costs")
+    parser.add_argument("--motion-seed", type=int, default=None,
+                        help="Seed for the injected motion. Defaults to "
+                             "--seed. This is the one stage with a random "
+                             "component, so several seeds per amplitude are "
+                             "a real error bar here, unlike elsewhere")
+    parser.add_argument("--movie", default=None, metavar="PATH",
+                        help="Run on this movie instead of the series' own "
+                             "images, keeping its ground truth and "
+                             "info.json. For denoised stacks (.tif/.npy). "
+                             "The shape must match, or the labels would no "
+                             "longer describe the data")
     parser.add_argument("--background-stage", default=BACKGROUND_STAGE,
                         choices=["after_dff", "before_dff", "none"],
                         help="Where background subtraction runs. 'before_dff' "
@@ -149,6 +187,24 @@ def apply_config(args, path):
     args.max_frames = None if (loaded is None or loaded == total) else int(loaded)
 
     args.no_motion_correct = not config.get("motion_correct", True)
+
+    # A perturbed run that reproduced as a clean one would be the worst kind
+    # of reproducibility failure: it would succeed, and quietly report the
+    # wrong experiment. The injected motion is drawn from a seed, so the
+    # config carries the seed rather than the displacements.
+    # Set unconditionally, never only when the config carries a value. A
+    # config with no motion describes a run with no motion, so reproducing it
+    # while --motion-jitter happens to be on the command line must still give
+    # the clean run -- otherwise the rerun is a mixture of the two.
+    args.movie = config.get("movie_source") or None
+    args.motion_kind = config.get("motion_kind") or "both"
+    for key, attribute, cast, absent in (
+            ("motion_jitter_px", "motion_jitter", float, 0.0),
+            ("motion_drift_px", "motion_drift", float, 0.0),
+            ("motion_seed", "motion_seed", int, None)):
+        value = config.get(key)
+        setattr(args, attribute,
+                absent if value in (None, "") else cast(value))
     args.background_stage = config.get("background_stage", args.background_stage)
     args.dff_baseline = config.get("dff_baseline", args.dff_baseline)
     window = config.get("dff_window_seconds")
@@ -176,6 +232,68 @@ def apply_config(args, path):
     return args
 
 
+# Residual motion is measured on every Nth frame, matching the stride
+# scripts/measure_motion.py uses on the real recordings. A full-length pass
+# would cost about as much as motion correction itself, for a number that is
+# a diagnostic rather than a result.
+MOTION_RECOVERY_STRIDE = 10
+
+
+def perturb_input(stack, args, series):
+    """Swap in a different movie, or add motion to this one.
+
+    H2's entire manipulation happens here, before preprocessing, so that
+    everything downstream is the untouched pipeline and the only thing that
+    differs between a pair of runs is the movie itself.
+
+    Returns
+    -------
+    stack : np.ndarray
+        The movie to run on.
+    injected : np.ndarray or None
+        (T, 2) displacements that were added, for measuring afterwards how
+        much of them motion correction removed.
+    record : dict
+        What to log, so a perturbed run is never mistaken for a clean one.
+    """
+    record = {"perturbation": "none", "movie_source": "",
+              "motion_jitter_px": "", "motion_drift_px": "",
+              "motion_kind": "", "motion_seed": ""}
+
+    if args.movie:
+        replacement = load_data(args.movie)
+        if replacement.shape != stack.shape:
+            raise ValueError(
+                f"--movie {args.movie} has shape {replacement.shape} but "
+                f"{series} is {stack.shape}. The ground truth describes the "
+                "original field, so a different shape cannot be scored "
+                "against it.")
+        stack = replacement
+        record["perturbation"] = "movie"
+        record["movie_source"] = str(args.movie)
+        print(f"  Movie replaced from {args.movie}")
+
+    wants_motion = args.motion_jitter > 0 or args.motion_drift > 0
+    injected = None
+    if wants_motion:
+        seed = args.seed if args.motion_seed is None else args.motion_seed
+        injected = synthetic_shifts(stack.shape[0],
+                                    jitter_px=args.motion_jitter,
+                                    drift_px=args.motion_drift,
+                                    kind=args.motion_kind, seed=seed)
+        stack = apply_shifts(stack, injected, in_place=True)
+        record["perturbation"] = ("movie+motion" if args.movie else "motion")
+        record["motion_jitter_px"] = args.motion_jitter
+        record["motion_drift_px"] = args.motion_drift
+        record["motion_kind"] = args.motion_kind
+        record["motion_seed"] = seed
+        print(f"  Motion injected: kind {args.motion_kind}, "
+              f"jitter {args.motion_jitter:g} px, "
+              f"drift {args.motion_drift:g} px, seed {seed}")
+
+    return stack, injected, record
+
+
 def main():
     args = parse_args()
     np.random.seed(args.seed)
@@ -196,6 +314,12 @@ def main():
     if not gt_regions:
         raise ValueError(f"No ground truth for {args.series}; "
                          "scoring needs a labelled series")
+
+    # H2's manipulation, before anything reads the stack. Done here rather
+    # than inside preprocess so the perturbed movie is what every later stage
+    # sees, exactly as a real recording would be.
+    stack, injected_shifts, perturbation = perturb_input(
+        stack, args, info["series"])
 
     rate_hz = frame_rate(info)
     series = info["series"]
@@ -219,6 +343,19 @@ def main():
     if not args.no_motion_correct:
         print("Motion correction (shared by both paths) ...")
         stack = motion_correct(stack, in_place=True)
+
+    # How much of the injected motion correction actually removed. Without
+    # this a degradation curve says only that scores fell; with it the curve
+    # says whether correction held and the detectors still suffered, or
+    # whether correction broke down and took both with it.
+    if injected_shifts is not None and not args.no_motion_correct:
+        stride = MOTION_RECOVERY_STRIDE
+        residual = frame_displacements(stack[::stride])
+        perturbation["motion_recovery"] = round(
+            recovery_fraction(injected_shifts[::stride], residual), 4)
+        print(f"  Motion correction removed "
+              f"{perturbation['motion_recovery']:.1%} of the injected "
+              f"displacement")
 
     dff = preprocess(
         stack,
@@ -258,6 +395,7 @@ def main():
         "dff_window_seconds": (args.dff_window_seconds
                                if args.dff_baseline != "global" else ""),
         "notes": args.notes,
+        **perturbation,
     }
 
     results = {}

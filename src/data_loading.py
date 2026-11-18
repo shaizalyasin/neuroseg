@@ -67,7 +67,11 @@ def load_tif(path: str) -> np.ndarray:
 def load_data(path: str) -> np.ndarray:
     """Detect file format and load into a NumPy array.
 
-    Supported formats: .avi, .tif/.tiff
+    Supported formats: .avi, .tif/.tiff, .npy
+
+    .npy is here for movies this project writes rather than reads from a
+    dataset -- a denoised stack handed back to the pipeline through --movie.
+    A published denoiser writes TIFF; one written here saves an array.
 
     Parameters
     path : str
@@ -84,10 +88,14 @@ def load_data(path: str) -> np.ndarray:
         return load_video(path)
     elif suffix in (".tif", ".tiff"):
         return load_tif(path)
+    elif suffix == ".npy":
+        if not path.exists():
+            raise FileNotFoundError(f"Movie file not found: {path}")
+        return np.load(path).astype(np.float32)
     else:
         raise ValueError(
             f"Unsupported file format '{suffix}'. "
-            "Supported formats: .avi, .tif, .tiff"
+            "Supported formats: .avi, .tif, .tiff, .npy"
         )
 
 

@@ -35,6 +35,8 @@ CSV_COLUMNS = [
     "dataset", "lab", "split", "seed",
     "n_frames_loaded", "n_frames_total", "rate_hz",
     "motion_correct", "background_stage", "dff_baseline", "dff_window_seconds",
+    "perturbation", "motion_jitter_px", "motion_drift_px", "motion_kind",
+    "motion_seed", "motion_recovery", "movie_source",
     "projection", "corr_threshold", "corr_threshold_mode",
     "corr_min_area", "corr_max_area",
     "cp_model", "cp_diameter", "fuse_score_weight",
