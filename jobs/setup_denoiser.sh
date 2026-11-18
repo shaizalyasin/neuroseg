@@ -25,11 +25,23 @@
 #
 # The venv lives under $WORK, not $HOME: $HOME has a 300k file limit and a
 # torch install alone runs to tens of thousands of files.
+#
+# It is built WITH --system-site-packages, deliberately. The cluster already
+# has a torch that works against this driver (2.14.1+cu130 on CUDA 13), and
+# that is the hardest part of this install to get right. Downloading a second
+# torch and hoping it picks a compatible build is a worse bet than reusing
+# the one already proven here. Sharing them read-only is safe: with a venv
+# active, pip installs into the venv, never into ~/.local -- which the check
+# below verifies rather than assumes.
+#
+# `pip install deepcad` from PyPI is NOT this denoiser. That name resolves to
+# a 4.5 kB package with no torch dependency and no importable module. The
+# PyTorch implementation lives in a subdirectory of the GitHub repository.
 
 set -euo pipefail
 
 VENV="${DENOISE_VENV:-${WORK}/neuroseg/denoise-venv}"
-PACKAGE="${DENOISE_PACKAGE:-deepcad}"
+PACKAGE="${DENOISE_PACKAGE:-git+https://github.com/cabooster/DeepCAD-RT#subdirectory=DeepCAD_RT_pytorch}"
 
 if [[ -n "${SLURM_JOB_ID:-}" ]]; then
     echo "Run this on the login node: compute nodes have no internet." >&2
@@ -38,10 +50,19 @@ fi
 
 module load python/3.12-conda
 
+# Captured before any environment is activated, and always invoked with
+# PYTHONNOUSERSITE cleared. The main environment's packages live in
+# ~/.local, which that variable hides -- so a check that inherits it reports
+# everything missing and looks exactly like the catastrophe it is meant to
+# detect. An earlier version of this script did that and raised a false
+# alarm.
+MAIN_PYTHON="$(command -v python)"
+main_python() { env -u PYTHONNOUSERSITE -u VIRTUAL_ENV "${MAIN_PYTHON}" "$@"; }
+
 echo "=============================================================="
 echo " Before: the environment every logged run was produced in"
 echo "=============================================================="
-BEFORE=$(python - <<'PY'
+BEFORE=$(main_python - <<'PY'
 import json
 out = {}
 for name in ("torch", "cellpose", "numpy"):
@@ -65,28 +86,31 @@ if [[ -d "${VENV}" ]]; then
     echo "Delete it first if you want a clean install:"
     echo "  rm -rf ${VENV}"
 else
-    python -m venv "${VENV}"
-    echo "Created ${VENV}"
+    python -m venv --system-site-packages "${VENV}"
+    echo "Created ${VENV} (sharing the cluster's torch, read-only)"
 fi
 
-# A venv disables user site-packages, so ~/.local cannot leak in. Setting
-# this as well makes that explicit rather than relying on the default, and
-# stops any pip inside the venv writing back out to ~/.local.
-export PYTHONNOUSERSITE=1
 # shellcheck disable=SC1091
 source "${VENV}/bin/activate"
 
 echo
-echo "Interpreter : $(which python)"
-echo "Site packages leak check:"
+echo "Interpreter : $(command -v python)"
+echo "Write-target check:"
 python - <<'PY'
-import site, sys
-print("  user site enabled :", site.ENABLE_USER_SITE)
-local = [p for p in sys.path if ".local" in p]
-print("  ~/.local on path  :", local or "no")
-if site.ENABLE_USER_SITE or local:
-    raise SystemExit("REFUSING: this venv can see ~/.local; "
-                     "the main environment is not protected")
+import sys, sysconfig
+target = sysconfig.get_paths()["purelib"]
+print("  pip installs into :", target)
+print("  inside the venv   :", target.startswith(sys.prefix))
+if not target.startswith(sys.prefix):
+    raise SystemExit("REFUSING: this environment would install outside "
+                     "itself, so the main environment is not protected")
+try:
+    import torch
+    print(f"  torch visible     : {torch.__version__}")
+except Exception as exc:                           # noqa: BLE001
+    print(f"  torch visible     : no ({type(exc).__name__})")
+    raise SystemExit("REFUSING: the shared torch is not visible, so this "
+                     "venv would need one of its own")
 PY
 
 echo
@@ -107,18 +131,19 @@ if (( STATUS != 0 )); then
     echo "Nothing outside ${VENV} was touched, so the pipeline is fine."
     echo
     echo "Next things to try, in order:"
-    echo "  1. Install from source, which often carries looser pins:"
-    echo "       python -m pip install \\"
-    echo "         'git+https://github.com/cabooster/DeepCAD-RT#subdirectory=DeepCAD_RT_pytorch'"
-    echo "  2. Install torch first, then the package, so pip does not pick"
-    echo "     a torch for you:"
-    echo "       python -m pip install torch --index-url \\"
-    echo "         https://download.pytorch.org/whl/cu121"
-    echo "       python -m pip install ${PACKAGE}"
-    echo "  3. If it pins a torch too old for this cluster's driver, stop."
-    echo "     That is the two-day box expiring: the fallback is to"
-    echo "     implement the same method directly, which is a small U-Net"
-    echo "     trained to predict each frame from its neighbours."
+    echo "  1. Clone and install from the working tree, which shows you the"
+    echo "     layout rather than guessing at the subdirectory:"
+    echo "       git clone https://github.com/cabooster/DeepCAD-RT \\"
+    echo "         \"\${WORK}/neuroseg/DeepCAD-RT\""
+    echo "       python -m pip install -e \\"
+    echo "         \"\${WORK}/neuroseg/DeepCAD-RT/DeepCAD_RT_pytorch\""
+    echo "  2. If it pins a torch incompatible with 2.14.1+cu130, install it"
+    echo "     without dependencies and add only what it actually imports:"
+    echo "       python -m pip install --no-deps <path>"
+    echo "  3. If that fails too, stop. That is the two-day box expiring,"
+    echo "     and the fallback keeps the hypothesis and changes the tool:"
+    echo "     a small network trained to predict each frame from its"
+    echo "     neighbours, which needs nothing beyond the torch already here."
     exit "${STATUS}"
 fi
 
@@ -126,6 +151,14 @@ echo
 echo "=============================================================="
 echo " What landed"
 echo "=============================================================="
+# What the package actually ships, by name. A successful install that
+# provides no importable module is the failure mode that already caught us
+# once, and it reports itself as success.
+echo "Files the package installed:"
+python -m pip show -f deepcad 2>/dev/null | head -30 || \
+    echo "  (pip show found no 'deepcad' distribution)"
+echo
+
 python - <<'PY'
 import importlib, json, pkgutil
 
@@ -165,7 +198,7 @@ echo
 echo "=============================================================="
 echo " After: the main environment must be unchanged"
 echo "=============================================================="
-AFTER=$(python - <<'PY'
+AFTER=$(main_python - <<'PY'
 import json
 out = {}
 for name in ("torch", "cellpose", "numpy"):
@@ -184,12 +217,18 @@ echo
 if [[ "${BEFORE}" == "${AFTER}" ]]; then
     echo "UNCHANGED. Every logged run still reproduces."
 else
-    echo "CHANGED -- the main environment was modified:"
+    echo "CHANGED -- the main environment reports differently:"
     echo "  before: ${BEFORE}"
     echo "  after : ${AFTER}"
     echo
-    echo "Stop and restore it before running anything else. Results logged"
-    echo "under the old versions are no longer reproducible until you do."
+    echo "Check this by hand before believing it, because a blind check"
+    echo "looks identical to a broken environment:"
+    echo "  unset PYTHONNOUSERSITE"
+    echo "  python -c 'import torch, cellpose; print(torch.__version__)'"
+    echo
+    echo "If that prints the versions, nothing is wrong and this check is at"
+    echo "fault. If it does not, stop: results logged under the old versions"
+    echo "are not reproducible until it is restored."
     exit 1
 fi
 
