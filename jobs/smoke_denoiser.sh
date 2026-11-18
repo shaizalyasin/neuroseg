@@ -1,0 +1,106 @@
+#!/bin/bash -l
+#SBATCH --job-name=neuroseg-denoise-smoke
+#SBATCH --gres=gpu:1
+#SBATCH --partition=work
+#SBATCH --time=01:00:00
+#SBATCH --export=NONE
+#SBATCH --output=logs/%x-%j.out
+#
+# Does the denoiser actually run on this cluster's GPUs?
+#
+#   sbatch.tinygpu jobs/smoke_denoiser.sh
+#
+# jobs/setup_denoiser.sh installs it on the login node, where there is
+# internet but no GPU, so it can report what landed but not whether the GPU
+# is usable. That is the question most likely to end the attempt: a denoiser
+# pinned to an older torch may install cleanly and then find no device it can
+# talk to, because the torch it brought was built for a different CUDA than
+# the driver here provides.
+#
+# This answers that, and nothing more. It does not denoise a recording. If
+# this passes, the next step is a wrapper that writes a denoised stack to
+# disk for `main.py --movie` to read back.
+#
+# Pass means: a GPU is visible, a tensor operation runs on it, and the
+# denoiser's own modules import against that torch.
+
+set -euo pipefail
+
+VENV="${DENOISE_VENV:-${WORK}/neuroseg/denoise-venv}"
+
+module load python/3.12-conda
+
+if [[ ! -d "${VENV}" ]]; then
+    echo "No environment at ${VENV}." >&2
+    echo "Run jobs/setup_denoiser.sh on the login node first." >&2
+    exit 1
+fi
+
+export PYTHONNOUSERSITE=1
+# shellcheck disable=SC1091
+source "${VENV}/bin/activate"
+
+echo "host        : $(hostname)"
+echo "job         : ${SLURM_JOB_ID:-none}"
+echo "interpreter : $(which python)"
+echo "started     : $(date --iso-8601=seconds)"
+echo
+nvidia-smi --query-gpu=name,memory.total,driver_version \
+    --format=csv,noheader || true
+echo
+
+python - <<'PY'
+import sys
+
+failures = []
+
+try:
+    import torch
+except Exception as exc:                           # noqa: BLE001
+    print(f"FAIL  torch did not import: {exc}")
+    sys.exit(1)
+
+print(f"torch            : {torch.__version__}")
+print(f"built for CUDA   : {torch.version.cuda}")
+print(f"cuda.is_available: {torch.cuda.is_available()}")
+
+if not torch.cuda.is_available():
+    failures.append(
+        "torch sees no GPU. Usually its CUDA build does not match the "
+        "driver here. Reinstall torch in the venv against the driver's "
+        "CUDA, or stop and use the fallback.")
+else:
+    print(f"device           : {torch.cuda.get_device_name(0)}")
+    try:
+        # A real kernel launch, not just a device query: allocation can
+        # succeed on a device that then cannot run anything.
+        a = torch.randn(512, 512, device="cuda")
+        b = (a @ a).sum().item()
+        print(f"matmul on GPU    : ok ({b:.3e})")
+    except Exception as exc:                       # noqa: BLE001
+        failures.append(f"a GPU operation failed: {type(exc).__name__}: {exc}")
+
+try:
+    import deepcad
+    print(f"deepcad          : imported from {deepcad.__file__}")
+except Exception as exc:                           # noqa: BLE001
+    failures.append(f"deepcad did not import: {type(exc).__name__}: {exc}")
+
+if failures:
+    print("\n--- NOT USABLE ---")
+    for item in failures:
+        print(f"  {item}")
+    print("\nNothing outside the venv was touched; the pipeline is "
+          "unaffected.\nIf this is the two-day box expiring, the fallback "
+          "is to implement the\nsame method directly: a small network "
+          "trained to predict each frame\nfrom its neighbours, which needs "
+          "no new dependency beyond the torch\nalready installed.")
+    sys.exit(1)
+
+print("\n--- USABLE ---")
+print("The denoiser runs on this cluster's GPUs.")
+PY
+
+deactivate
+echo
+echo "finished    : $(date --iso-8601=seconds)"
