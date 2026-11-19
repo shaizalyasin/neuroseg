@@ -30,6 +30,12 @@ module load python/3.12-conda
 
 export NEUROSEG_DATA="${WORK}/neuroseg/data"
 export NEUROSEG_OUTPUT="${WORK}/neuroseg/output"
+# Create it rather than assume it exists. docs/cluster.md says to make it by
+# hand once, so every job quietly depended on that having been done -- and on
+# $WORK being reachable at the moment the task starts. Three tasks died 28
+# seconds in with a bare "No such file or directory" when nodes came back
+# from maintenance before the filesystem was ready.
+mkdir -p "${NEUROSEG_OUTPUT}"
 
 cd "${WORK}/neuroseg/code"
 
