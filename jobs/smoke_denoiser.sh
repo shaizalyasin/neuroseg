@@ -99,9 +99,36 @@ if failures:
           "no new dependency beyond the torch\nalready installed.")
     sys.exit(1)
 
-print("\n--- USABLE ---")
-print("The denoiser runs on this cluster's GPUs.")
+print("\n--- GPU AND IMPORTS OK ---")
 PY
+
+# Imports and a kernel launch are necessary, not sufficient: the library's
+# two stages communicate through directories they name at runtime, and a
+# mismatch there fails only when something actually runs. So train one epoch
+# on a short clip and denoise it. A patch smaller than the default keeps it
+# to minutes, and nothing about this run is used as a result.
+echo
+echo "=============================================================="
+echo " End-to-end on a short clip of ${SMOKE_SERIES:-02.00}"
+echo "=============================================================="
+export NEUROSEG_DATA="${WORK}/neuroseg/data"
+export NEUROSEG_OUTPUT="${WORK}/neuroseg/output"
+cd "${WORK}/neuroseg/code"
+
+python -u scripts/denoise.py \
+    --series "${SMOKE_SERIES:-02.00}" \
+    --max-frames 240 \
+    --patch 64 \
+    --epochs 1 \
+    --train-size 200 \
+    --workers 2 \
+    --root "${WORK}/neuroseg/denoise-smoke"
+
+echo
+echo "--- USABLE ---"
+echo "The denoiser trains, infers, and writes a stack the pipeline can read."
+echo "Remove the smoke output when you are done with it:"
+echo "  rm -rf ${WORK}/neuroseg/denoise-smoke"
 
 deactivate
 echo
