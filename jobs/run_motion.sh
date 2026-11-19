@@ -4,7 +4,7 @@
 #SBATCH --partition=work
 #SBATCH --time=03:00:00
 #SBATCH --export=NONE
-#SBATCH --array=0-44
+#SBATCH --array=0-53
 #SBATCH --output=logs/%x-%A_%a.out
 #
 # H2b: does motion degrade temporal evidence faster than morphological
@@ -41,7 +41,23 @@
 # curve needs to be read against -- a drop smaller than the spread at zero is
 # not a drop.
 #
-# 3 zero + 2 components x 7 amplitudes x 3 seeds = 45 tasks, indices 0-44.
+# A third arm controls for the measurement itself. Injecting motion resamples
+# every frame, and motion correction resamples it again; two resamplings strip
+# high-frequency detail. That costs a pixel-level correlation map more than a
+# time average, which would look exactly like "jitter damages temporal
+# evidence" while being an artefact of interpolation. The `constant` kind
+# displaces every frame by the same offset: identical resampling, no relative
+# motion at all. Whatever it costs is the floor that the jitter and drift arms
+# have to beat before any of this is about motion.
+#
+# Its levels carry a fractional part deliberately. An integer shift lands on
+# the pixel grid and barely interpolates, so a control at 2.0 px would
+# understate the cost; at 2.5 px the interpolation is at its worst. The three
+# magnitudes differ in how much content is pushed off the edge, which is the
+# other artefact worth bounding.
+#
+# 3 zero + 2 components x 7 amplitudes x 3 seeds + 3 control x 3 seeds
+# = 54 tasks, indices 0-53.
 #
 # No --mem: TinyGPU allocates RAM per GPU and rejects the flag.
 #
@@ -60,6 +76,8 @@ SERIES="${MOTION_SERIES:-02.00}"
 # regime the data actually sit in and the regime where correction fails.
 JITTER_LEVELS=(0.25 0.5 1.0 2.0 4.0 8.0 16.0)
 DRIFT_LEVELS=(1.0 2.0 4.0 8.0 16.0 32.0 64.0)
+# Fractional on purpose; see above.
+CONSTANT_LEVELS=(0.5 2.5 8.5)
 SEEDS=(0 1 2)
 
 # The whole sweep as an explicit list, built once and indexed into. Modular
@@ -77,6 +95,13 @@ done
 for LEVEL in "${DRIFT_LEVELS[@]}"; do
     for SEED_VALUE in "${SEEDS[@]}"; do
         PLAN+=("drift:0.0:${LEVEL}:${SEED_VALUE}")
+    done
+done
+# The interpolation control. It takes its offset from the drift field because
+# `constant` displaces every frame by drift_px along one direction.
+for LEVEL in "${CONSTANT_LEVELS[@]}"; do
+    for SEED_VALUE in "${SEEDS[@]}"; do
+        PLAN+=("constant:0.0:${LEVEL}:${SEED_VALUE}")
     done
 done
 

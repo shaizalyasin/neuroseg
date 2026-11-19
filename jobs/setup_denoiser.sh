@@ -34,14 +34,25 @@
 # active, pip installs into the venv, never into ~/.local -- which the check
 # below verifies rather than assumes.
 #
-# `pip install deepcad` from PyPI is NOT this denoiser. That name resolves to
-# a 4.5 kB package with no torch dependency and no importable module. The
-# PyTorch implementation lives in a subdirectory of the GitHub repository.
+# There is nothing to pip install. `pip install deepcad` from PyPI resolves
+# to an unrelated 4.5 kB package with no torch dependency and no importable
+# module, and the GitHub subdirectory carries neither setup.py nor
+# pyproject.toml, so pip refuses it as "not a Python project". Both were
+# tried; both are recorded here so neither gets tried again.
+#
+# What it actually is: a source tree holding a `deepcad` package and two demo
+# scripts. So it is cloned, and the tree is put on the venv's path with a
+# .pth file. That is the supported way to make a directory importable without
+# installing it, and it leaves the clone editable and pinned to a commit we
+# can record in the experiment log.
 
 set -euo pipefail
 
 VENV="${DENOISE_VENV:-${WORK}/neuroseg/denoise-venv}"
-PACKAGE="${DENOISE_PACKAGE:-git+https://github.com/cabooster/DeepCAD-RT#subdirectory=DeepCAD_RT_pytorch}"
+SOURCE="${DENOISE_SOURCE:-${WORK}/neuroseg/DeepCAD-RT}"
+REPO="${DENOISE_REPO:-https://github.com/cabooster/DeepCAD-RT}"
+# The importable root inside the clone: `deepcad` sits directly under it.
+PACKAGE_ROOT="${SOURCE}/DeepCAD_RT_pytorch"
 
 if [[ -n "${SLURM_JOB_ID:-}" ]]; then
     echo "Run this on the login node: compute nodes have no internet." >&2
@@ -115,49 +126,93 @@ PY
 
 echo
 echo "=============================================================="
-echo " Installing ${PACKAGE}"
+echo " Fetching the source"
 echo "=============================================================="
 python -m pip install --quiet --upgrade pip
-set +e
-python -m pip install "${PACKAGE}"
-STATUS=$?
-set -e
 
-if (( STATUS != 0 )); then
-    echo
-    echo "--------------------------------------------------------------"
-    echo " Install failed."
-    echo "--------------------------------------------------------------"
-    echo "Nothing outside ${VENV} was touched, so the pipeline is fine."
-    echo
-    echo "Next things to try, in order:"
-    echo "  1. Clone and install from the working tree, which shows you the"
-    echo "     layout rather than guessing at the subdirectory:"
-    echo "       git clone https://github.com/cabooster/DeepCAD-RT \\"
-    echo "         \"\${WORK}/neuroseg/DeepCAD-RT\""
-    echo "       python -m pip install -e \\"
-    echo "         \"\${WORK}/neuroseg/DeepCAD-RT/DeepCAD_RT_pytorch\""
-    echo "  2. If it pins a torch incompatible with 2.14.1+cu130, install it"
-    echo "     without dependencies and add only what it actually imports:"
-    echo "       python -m pip install --no-deps <path>"
-    echo "  3. If that fails too, stop. That is the two-day box expiring,"
-    echo "     and the fallback keeps the hypothesis and changes the tool:"
-    echo "     a small network trained to predict each frame from its"
-    echo "     neighbours, which needs nothing beyond the torch already here."
-    exit "${STATUS}"
+if [[ -d "${SOURCE}/.git" ]]; then
+    echo "Already cloned: ${SOURCE}"
+else
+    git clone --depth 1 "${REPO}" "${SOURCE}"
 fi
+
+if [[ ! -d "${PACKAGE_ROOT}/deepcad" ]]; then
+    echo "No deepcad package under ${PACKAGE_ROOT}." >&2
+    echo "The repository layout has changed; look at what is there:" >&2
+    echo "  ls ${SOURCE}" >&2
+    exit 1
+fi
+
+COMMIT=$(git -C "${SOURCE}" rev-parse --short HEAD)
+echo "Commit      : ${COMMIT}"
+echo "Package root: ${PACKAGE_ROOT}"
+
+# A .pth file in site-packages adds that directory to sys.path at startup.
+# This is what makes an unpackaged source tree importable without pretending
+# it is a distribution, and it keeps the clone editable and pinned.
+SITE=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+echo "${PACKAGE_ROOT}" > "${SITE}/deepcad-source.pth"
+echo "Path file   : ${SITE}/deepcad-source.pth"
+
+echo
+echo "=============================================================="
+echo " Resolving what it actually imports"
+echo "=============================================================="
+# The tree ships no requirements file, so the dependency list is discovered
+# by importing each module and seeing what is missing, rather than guessed.
+for attempt in 1 2 3; do
+    MISSING=$(python - <<'PY'
+import importlib
+
+# Import name -> the distribution that provides it, where they differ.
+DISTRIBUTION = {"cv2": "opencv-python-headless", "skimage": "scikit-image",
+                "PIL": "pillow", "yaml": "pyyaml", "sklearn": "scikit-learn"}
+MODULES = ("deepcad.train_collection", "deepcad.test_collection",
+           "deepcad.network", "deepcad.model_3DUnet", "deepcad.data_process",
+           "deepcad.movie_display", "deepcad.utils", "deepcad.buildingblocks")
+
+missing = []
+for name in MODULES:
+    try:
+        importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        absent = (exc.name or "").split(".")[0]
+        if absent and absent != "deepcad":
+            missing.append(DISTRIBUTION.get(absent, absent))
+    except Exception:                              # noqa: BLE001
+        # Imports fine but fails at module scope; not a missing dependency.
+        pass
+print(" ".join(sorted(set(missing))))
+PY
+)
+    if [[ -z "${MISSING}" ]]; then
+        echo "Attempt ${attempt}: every module imports."
+        break
+    fi
+    echo "Attempt ${attempt}: installing ${MISSING}"
+    # shellcheck disable=SC2086
+    python -m pip install --quiet ${MISSING} || {
+        echo
+        echo "Could not install: ${MISSING}" >&2
+        echo "Nothing outside ${VENV} was touched, so the pipeline is fine." >&2
+        echo
+        echo "That is the two-day box expiring. The fallback keeps the" >&2
+        echo "hypothesis and changes the tool: a small network trained to" >&2
+        echo "predict each frame from its neighbours, needing nothing" >&2
+        echo "beyond the torch already here." >&2
+        exit 1
+    }
+done
 
 echo
 echo "=============================================================="
 echo " What landed"
 echo "=============================================================="
-# What the package actually ships, by name. A successful install that
-# provides no importable module is the failure mode that already caught us
-# once, and it reports itself as success.
-echo "Files the package installed:"
-python -m pip show -f deepcad 2>/dev/null | head -30 || \
-    echo "  (pip show found no 'deepcad' distribution)"
-echo
+# There is no distribution to inspect; the check that matters is whether the
+# package imports and where from. An install that reports success while
+# providing no importable module is the failure mode that already caught us
+# once, so this asks the question directly.
+
 
 python - <<'PY'
 import importlib, json, pkgutil
@@ -176,20 +231,35 @@ print(json.dumps(report, indent=2))
 # the login node has no GPU and would report False for the wrong reason.
 try:
     import deepcad
-    print("\ndeepcad package contents:")
+    print(f"\ndeepcad imports from: {deepcad.__path__[0]}")
+    print("modules:")
     for item in pkgutil.iter_modules(deepcad.__path__):
         print("   ", item.name)
-    for candidate in ("deepcad.train_collection", "deepcad.test_collection",
-                      "deepcad.movie_display", "deepcad.utils"):
-        try:
-            module = importlib.import_module(candidate)
-            public = [n for n in dir(module) if not n.startswith("_")
-                      and n[0].isupper()]
-            print(f"\n{candidate}: {', '.join(public[:12]) or '(no classes)'}")
-        except Exception as exc:                   # noqa: BLE001
-            print(f"\n{candidate}: not importable ({type(exc).__name__})")
 except Exception as exc:                           # noqa: BLE001
     print(f"\ndeepcad did not import: {type(exc).__name__}: {exc}")
+    raise SystemExit(1)
+
+# The wrapper is written against these signatures, so print them rather than
+# trusting a README. training_class takes one dict and runs on .run().
+import inspect
+for candidate, attribute in (("deepcad.train_collection", "training_class"),
+                             ("deepcad.test_collection", "testing_class")):
+    try:
+        module = importlib.import_module(candidate)
+        obj = getattr(module, attribute, None)
+        if obj is None:
+            public = [n for n in dir(module) if not n.startswith("_")
+                      and n[0].islower() or n[0].isupper()]
+            print(f"\n{candidate}: no {attribute}; has "
+                  f"{', '.join(public[:10])}")
+            continue
+        methods = [n for n in dir(obj) if not n.startswith("_")]
+        print(f"\n{candidate}.{attribute}")
+        print(f"    __init__{inspect.signature(obj.__init__)}")
+        print(f"    methods: {', '.join(methods[:12])}")
+    except Exception as exc:                       # noqa: BLE001
+        print(f"\n{candidate}: not importable "
+              f"({type(exc).__name__}: {exc})")
 PY
 
 deactivate

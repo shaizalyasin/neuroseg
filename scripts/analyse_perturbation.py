@@ -42,7 +42,15 @@ from src.config import warn_if_paths_unset
 from src.logger import load_runs
 
 METHODS = ("correlation", "cellpose")
-COMPONENTS = ("jitter", "drift")
+
+# 'constant' is not a third kind of motion: it displaces every frame alike,
+# so there is no relative motion at all and the only thing it costs is the
+# resampling that injection and correction each perform. It is the floor the
+# other two have to beat before a drop can be called motion rather than
+# interpolation.
+COMPONENTS = ("jitter", "drift", "constant")
+CONTROL = "constant"
+MOTION_COMPONENTS = ("jitter", "drift")
 HYPOTHESIS = "h2b"
 
 
@@ -72,8 +80,11 @@ def amplitude_of(record):
     if (record.get("perturbation") or "none") == "none":
         return None, 0.0
     kind = (record.get("motion_kind") or "").strip()
+    # 'constant' displaces by the drift field, since that is the offset
+    # main.py hands it.
     for component, column in (("jitter", "motion_jitter_px"),
-                              ("drift", "motion_drift_px")):
+                              ("drift", "motion_drift_px"),
+                              ("constant", "motion_drift_px")):
         if kind == component:
             try:
                 return component, float(record.get(column) or 0.0)
@@ -246,9 +257,10 @@ def main():
     print("  The claim: jitter should cost the temporal detector more, and")
     print("  drift should cost the morphological detector more.")
     print("=" * 76)
-    if len(summaries) < 2:
-        print("  Both components are needed to test it; only "
-              f"{len(summaries)} measured.")
+    measured = {e["component"] for e in summaries}
+    if not set(MOTION_COMPONENTS) <= measured:
+        print("  Both jitter and drift are needed to test it; measured: "
+              f"{', '.join(sorted(measured)) or 'none'}.")
         return 0
 
     for entry in summaries:
@@ -256,6 +268,32 @@ def main():
               f"   correlation keeps {entry['correlation_kept']:>6.1%},"
               f"   cellpose keeps {entry['cellpose_kept']:>6.1%}")
 
+    control = next((e for e in summaries if e["component"] == CONTROL), None)
+    motion = [e for e in summaries if e["component"] in MOTION_COMPONENTS]
+    if control is not None:
+        lost = 1.0 - control["correlation_kept"]
+        print(f"\n  Interpolation control: displacing every frame alike costs"
+              f"\n  the temporal detector {lost:.1%} and the morphological "
+              f"one {1.0 - control['cellpose_kept']:.1%},"
+              f"\n  with no relative motion at all. That is resampling, not "
+              f"motion.")
+        unbeaten = [e["component"] for e in motion
+                    if (1.0 - e["correlation_kept"]) <= lost]
+        if unbeaten:
+            print(f"\n  WARNING: {', '.join(unbeaten)} costs the temporal "
+                  f"detector no more than\n  the control does. That arm is "
+                  f"measuring interpolation, not motion,\n  and must not be "
+                  f"reported as evidence for the hypothesis.")
+    elif any(e["component"] == CONTROL for e in summaries):
+        pass
+    else:
+        print("\n  No interpolation control was run, so a drop here cannot "
+              "be told apart\n  from the cost of resampling the frames twice."
+              " Add the constant arm.")
+
+    if not all(any(e["component"] == c for e in summaries)
+               for c in MOTION_COMPONENTS):
+        return 0
     jitter = next(e for e in summaries if e["component"] == "jitter")
     drift = next(e for e in summaries if e["component"] == "drift")
     print()

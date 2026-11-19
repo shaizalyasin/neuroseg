@@ -11,7 +11,8 @@ other component has no baseline at all.
 import numpy as np
 import pytest
 
-from scripts.analyse_perturbation import (COMPONENTS, amplitude_of,
+from scripts.analyse_perturbation import (COMPONENTS, CONTROL,
+                                          MOTION_COMPONENTS, amplitude_of,
                                           load_sweep, summarise)
 
 
@@ -129,6 +130,46 @@ class TestLoadSweep:
         _, recovery, _ = load_sweep([run("cellpose", 0.7)], "h2b", None,
                                     "f1_centroid")
         assert not recovery
+
+
+class TestInterpolationControl:
+    """Injection resamples every frame and correction resamples it again.
+    Two resamplings cost a pixel-level correlation map more than a time
+    average, which looks exactly like the hypothesis being confirmed. The
+    control arm is what tells those apart, so it must not be dropped."""
+
+    def test_control_is_a_component(self):
+        assert CONTROL in COMPONENTS
+        assert CONTROL not in MOTION_COMPONENTS
+
+    def test_constant_runs_are_not_silently_discarded(self):
+        """They carry an unfamiliar motion_kind; the earlier version
+        returned nan for it and the loop skipped them without a word."""
+        component, amplitude = amplitude_of(
+            run("cellpose", 0.6, perturbation="motion", kind="constant",
+                jitter=0.0, drift=2.5))
+        assert component == "constant"
+        assert amplitude == 2.5
+
+    def test_constant_takes_its_offset_from_the_drift_field(self):
+        _, amplitude = amplitude_of(
+            run("cellpose", 0.6, perturbation="motion", kind="constant",
+                jitter=0.0, drift=8.5))
+        assert amplitude == 8.5
+
+    def test_control_reaches_the_grouped_points(self):
+        records = [run("correlation", 0.68), run("cellpose", 0.70),
+                   run("correlation", 0.60, perturbation="motion",
+                       kind="constant", jitter=0.0, drift=2.5)]
+        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        assert points[CONTROL][(2.5, "correlation")] == [0.60]
+
+    def test_zero_point_is_the_controls_baseline_too(self):
+        records = [run("correlation", 0.68),
+                   run("correlation", 0.60, perturbation="motion",
+                       kind="constant", jitter=0.0, drift=2.5)]
+        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        assert points[CONTROL][(0.0, "correlation")] == [0.68]
 
 
 class TestSummarise:
