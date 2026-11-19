@@ -211,6 +211,22 @@ def report_component(component, by_point, recovery, metric):
         print(f"  {entry['amplitude']:>7.2f}{kept['correlation']:>18.1%}"
               f"{kept['cellpose']:>16.1%}{gap:>+8.1%}")
 
+    profile = {}
+    for entry in rows:
+        if entry["amplitude"] == 0.0:
+            continue
+        profile[entry["amplitude"]] = {
+            "kept": {method: (entry[method] / baseline[method]
+                              if baseline[method] > 0 else float("nan"))
+                     for method in METHODS},
+            # Carried alongside so a gap can be weighed against the spread
+            # of the seeds that produced it. At some amplitudes one
+            # detector's seeds differ by a third of its score, and a gap
+            # smaller than that is not a direction.
+            "spread": {method: (entry[f"{method}_spread"] / baseline[method]
+                                if baseline[method] > 0 else float("nan"))
+                       for method in METHODS}}
+
     final = rows[-1]
     kept = {m: (final[m] / baseline[m] if baseline[m] > 0 else float("nan"))
             for m in METHODS}
@@ -219,7 +235,41 @@ def report_component(component, by_point, recovery, metric):
             "correlation_kept": kept["correlation"],
             "cellpose_kept": kept["cellpose"],
             "gap": kept["cellpose"] - kept["correlation"],
-            "floor": floor}
+            "floor": floor,
+            "profile": profile}
+
+
+def matched_comparison(jitter, drift, destroyed=0.10):
+    """Compare the two components at one amplitude they both reach.
+
+    Each component's own maximum is the wrong place to compare them: the
+    sweeps do not share a top value, and at their extremes both detectors are
+    destroyed, where a ratio of two near-zero scores carries no information.
+    This takes the largest amplitude present in both sweeps at which neither
+    detector has fallen below `destroyed` in either arm, which is the last
+    point where the comparison still describes a working pipeline.
+    """
+    shared = sorted(set(jitter["profile"]) & set(drift["profile"]),
+                    reverse=True)
+    for amplitude in shared:
+        entries = [jitter["profile"][amplitude], drift["profile"][amplitude]]
+        values = [entry["kept"][method]
+                  for entry in entries for method in METHODS]
+        if all(np.isfinite(v) and v > destroyed for v in values):
+            return amplitude, entries[0], entries[1]
+    return None, None, None
+
+
+def gap_with_tolerance(entry):
+    """How far apart the two detectors are, and how far apart is meaningful.
+
+    The tolerance is the two detectors' own seed spreads added together. A
+    gap inside it is a difference between runs of the same condition, not
+    between the conditions.
+    """
+    gap = entry["kept"]["cellpose"] - entry["kept"]["correlation"]
+    tolerance = sum(entry["spread"][method] for method in METHODS)
+    return gap, tolerance
 
 
 def main():
@@ -267,6 +317,8 @@ def main():
         print(f"  {entry['component']:<8} at {entry['max_amplitude']:>6.2f} px"
               f"   correlation keeps {entry['correlation_kept']:>6.1%},"
               f"   cellpose keeps {entry['cellpose_kept']:>6.1%}")
+    print("  (each at its own maximum, which is not a comparison between "
+          "them)")
 
     control = next((e for e in summaries if e["component"] == CONTROL), None)
     motion = [e for e in summaries if e["component"] in MOTION_COMPONENTS]
@@ -296,6 +348,46 @@ def main():
         return 0
     jitter = next(e for e in summaries if e["component"] == "jitter")
     drift = next(e for e in summaries if e["component"] == "drift")
+
+    amplitude, jitter_kept, drift_kept = matched_comparison(jitter, drift)
+    if amplitude is None:
+        print("\n  The two sweeps share no amplitude at which both detectors"
+              "\n  still work, so they cannot be compared like for like.")
+        return 0
+
+    print(f"\n  Compared at {amplitude:g} px, the largest amplitude both "
+          f"sweeps reach\n  with every detector still working:")
+    print(f"  {'':<10}{'correlation':>14}{'cellpose':>12}{'gap':>9}"
+          f"{'seed spread':>13}")
+    gaps = {}
+    for name, entry in (("jitter", jitter_kept), ("drift", drift_kept)):
+        gap, tolerance = gap_with_tolerance(entry)
+        gaps[name] = (gap, tolerance)
+        marker = "" if abs(gap) > tolerance else "   <- within spread"
+        print(f"  {name:<10}{entry['kept']['correlation']:>13.1%}"
+              f"{entry['kept']['cellpose']:>12.1%}{gap:>+9.1%}"
+              f"{tolerance:>12.1%}{marker}")
+
+    # A gap inside the seed spread is not a direction, so it is not allowed
+    # to decide the verdict.
+    decided = {name: gap for name, (gap, tolerance) in gaps.items()
+               if abs(gap) > tolerance}
+    if len(decided) < 2:
+        undecided = sorted(set(gaps) - set(decided))
+        print(f"\n  {' and '.join(undecided)} separates the two detectors by "
+              f"less than the\n  spread between its own seeds, so it supports "
+              f"no direction at all.")
+        if decided:
+            name, gap = next(iter(decided.items()))
+            loser = "temporal" if gap > 0 else "morphological"
+            print(f"  Only {name} does, and it costs the {loser} detector "
+                  f"more.\n  That is a weaker claim than the decomposition "
+                  f"and should be\n  reported as the one component that "
+                  f"separates them.")
+        return 0
+
+    jitter = dict(jitter, gap=gaps["jitter"][0])
+    drift = dict(drift, gap=gaps["drift"][0])
     print()
     if jitter["gap"] > 0 and drift["gap"] < 0:
         print("  The decomposition holds: jitter hurts the temporal detector")

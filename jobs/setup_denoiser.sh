@@ -158,8 +158,19 @@ echo
 echo "=============================================================="
 echo " Resolving what it actually imports"
 echo "=============================================================="
-# The tree ships no requirements file, so the dependency list is discovered
-# by importing each module and seeing what is missing, rather than guessed.
+# Imported lazily, deep inside a call, so no import probe can find them: the
+# loop below sees only what a module needs at import time. DeepCAD exports an
+# ONNX copy of the model every time it saves one, and torch 2.x's exporter
+# pulls in onnxscript when that runs -- a minute into training, long after
+# every import has succeeded.
+python -m pip install --quiet onnxscript || {
+    echo "Could not install onnxscript, which torch.onnx.export needs." >&2
+    exit 1
+}
+
+# The tree ships no requirements file, so the rest of the dependency list is
+# discovered by importing each module and seeing what is missing, rather than
+# guessed.
 for attempt in 1 2 3; do
     MISSING=$(python - <<'PY'
 import importlib

@@ -277,14 +277,30 @@ def main():
         print("\n" + "-" * 76)
         print("  By annotation protocol")
         print("-" * 76)
+        intervals = {}
         for protocol, values in sorted(by_protocol.items()):
             mean, low, high = bootstrap_ci(values, n=args.bootstrap,
                                            seed=args.seed)
+            intervals[protocol] = (mean, low, high, len(values))
             print(f"  {protocol:<14}{mean:>+8.3f}  [{low:+.3f}, {high:+.3f}]"
                   f"   {len(values)} recordings")
-        print("  (a hand-drawn label set is truncated at the point an "
-              "annotator could\n   still see the cell, so it has less "
-              "activity range for this to act on)")
+
+        # Stated from the numbers rather than asserted. An earlier version
+        # printed a fixed explanation for why the hand-drawn group should
+        # show less, which the data then contradicted.
+        if len(intervals) == 2:
+            (first, a), (second, b) = sorted(intervals.items())
+            overlap = a[1] <= b[2] and b[1] <= a[2]
+            if overlap:
+                print(f"\n  The intervals overlap, so the two protocols are "
+                      f"not distinguished\n  here. The effect is present in "
+                      f"both.")
+            else:
+                larger = first if a[0] > b[0] else second
+                print(f"\n  The effect is larger in the {larger} group and "
+                      f"the intervals do not\n  overlap. With "
+                      f"{min(a[3], b[3])} recordings in the smaller group, "
+                      f"treat that as a lead\n  rather than a result.")
 
     print("\n" + "=" * 76)
     print("  A positive change means the more activity-sensitive projection")
