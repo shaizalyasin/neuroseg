@@ -134,8 +134,8 @@ determinism claim is checkable from it.
 | `rate_hz` | from the recording's `info.json`, never assumed |
 | `motion_correct`, `background_stage`, `dff_baseline`, `dff_window_seconds` | preprocessing, frozen across conditions |
 | `perturbation` | `none`, `motion`, `movie` or `movie+motion`: what was done to the input before any detection stage saw it |
-| `motion_jitter_px`, `motion_drift_px`, `motion_kind`, `motion_seed` | the injected motion, in the units `scripts/measure_motion.py` reports on the real recordings. Blank, not zero, on a run with no motion stage |
-| `motion_recovery` | fraction of the injected displacement that motion correction removed; says whether correction held or broke down |
+| `motion_jitter_px`, `motion_drift_px`, `motion_kind`, `motion_seed` | the injected motion, in the units `scripts/measure_motion.py` reports on the real recordings. Blank, not zero, on a run with no motion stage. `motion_kind` is `jitter`, `drift` or `both` for a motion arm and `constant` or `roundtrip` for a resampling control; see below |
+| `motion_recovery` | fraction of the injected displacement that motion correction removed; says whether correction held or broke down. **Not meaningful on either control** -- see below -- and blank on `roundtrip`, which leaves nothing to recover |
 | `movie_source` | the stack that replaced the series' own images, for denoised runs |
 | `projection`, `cp_model`, `cp_diameter` | morphology detector settings |
 | `corr_threshold`, `corr_min_area`, `corr_max_area` | temporal detector settings |
@@ -148,6 +148,50 @@ determinism claim is checkable from it.
 
 `git_commit` is what makes a row traceable: the configuration says what was
 asked for, the commit says what actually ran.
+
+## Controls for the motion manipulation
+
+Injecting motion resamples every frame, and motion correction resamples it
+again. Two resamplings strip high-frequency detail, which costs a pixel-level
+correlation map more than a time average -- and that looks exactly like
+"jitter damages temporal evidence" while being an artefact of interpolation.
+So a drop in a motion arm means nothing until the cost of the measurement
+itself is priced. The sweep carries two arms for that, and the difference
+between them is worth recording because the first one is misleading above a
+certain amplitude.
+
+**`constant`** displaces every frame by the same offset: the same resampling,
+no relative motion. Its levels are fractional on purpose, because an integer
+shift lands on the pixel grid and barely interpolates.
+
+It is only readable below the 5 px centroid matching radius. Motion
+correction registers each frame to the stack's own mean, which a constant
+offset displaces identically, so `phase_cross_correlation` detects nothing
+and the offset survives correction untouched. Every detection then sits that
+far from its labelled centroid. Below the radius they still match and the arm
+measures what it was meant to; above it nothing matches, both detectors
+collapse to the same value, and the arm reports the matching radius rather
+than the blur. The identical pair of numbers is the fingerprint, because the
+failure is in the matching step downstream of both detectors.
+
+Its logged `motion_recovery` is an artefact of the same mechanism:
+`frame_displacements` measures the residual against the displaced mean too,
+so it reads near zero and the recovery figure approaches 100% for an offset
+that was not corrected at all. It is suppressed in the analysis rather than
+reported.
+
+**`roundtrip`** has no such ceiling. It applies the drift arm's own ramp
+forwards and then backwards: the same two resamplings with the same subpixel
+phases, no motion left in the stack, and the frames back on the original
+coordinates, so the ground truth still describes them at any amplitude. Its
+levels match the drift amplitudes that matter. Nothing is left for correction
+to remove, so its recovery is undefined rather than zero -- a zero would read
+as correction having failed.
+
+`scripts/analyse_perturbation.py` prefers `roundtrip` where both are present,
+caps `constant` at the matching radius, and requires a motion arm's gap
+between the two detectors to beat the seed spread and the control's own gap
+added together.
 
 ## Frame caps
 

@@ -4,7 +4,7 @@
 #SBATCH --partition=work
 #SBATCH --time=03:00:00
 #SBATCH --export=NONE
-#SBATCH --array=0-53
+#SBATCH --array=0-62
 #SBATCH --output=logs/%x-%A_%a.out
 #
 # H2b: does motion degrade temporal evidence faster than morphological
@@ -41,23 +41,43 @@
 # curve needs to be read against -- a drop smaller than the spread at zero is
 # not a drop.
 #
-# A third arm controls for the measurement itself. Injecting motion resamples
-# every frame, and motion correction resamples it again; two resamplings strip
-# high-frequency detail. That costs a pixel-level correlation map more than a
-# time average, which would look exactly like "jitter damages temporal
-# evidence" while being an artefact of interpolation. The `constant` kind
-# displaces every frame by the same offset: identical resampling, no relative
-# motion at all. Whatever it costs is the floor that the jitter and drift arms
-# have to beat before any of this is about motion.
+# Two further arms control for the measurement itself. Injecting motion
+# resamples every frame, and motion correction resamples it again; two
+# resamplings strip high-frequency detail. That costs a pixel-level
+# correlation map more than a time average, which would look exactly like
+# "jitter damages temporal evidence" while being an artefact of
+# interpolation. A control has to reproduce the two resamplings while leaving
+# no motion behind, and whatever gap it opens between the detectors is the
+# floor the jitter and drift arms have to beat.
 #
-# Its levels carry a fractional part deliberately. An integer shift lands on
-# the pixel grid and barely interpolates, so a control at 2.0 px would
-# understate the cost; at 2.5 px the interpolation is at its worst. The three
-# magnitudes differ in how much content is pushed off the edge, which is the
-# other artefact worth bounding.
+# `constant` displaces every frame by the same offset. Its levels carry a
+# fractional part deliberately: an integer shift lands on the pixel grid and
+# barely interpolates, so a control at 2.0 px would understate the cost,
+# while at 2.5 px the interpolation is at its worst.
 #
-# 3 zero + 2 components x 7 amplitudes x 3 seeds + 3 control x 3 seeds
-# = 54 tasks, indices 0-53.
+# `constant` alone is not enough, and the first run of this sweep showed why.
+# Motion correction registers each frame to the stack's own mean, which a
+# constant offset displaces identically, so correction detects nothing and
+# the offset survives into the detections. Past the 5 px centroid matching
+# radius nothing matches, both detectors collapse to the same value, and the
+# arm reports the radius rather than the blur -- while its logged recovery
+# reads 99%, because the residual is measured against the displaced mean too.
+# Only the two levels below the radius were usable, and the 8.5 px point was
+# briefly read as evidence against the jitter arm.
+#
+# `roundtrip` has no such ceiling. It applies the drift arm's own ramp
+# forwards and then backwards: the same two resamplings with the same
+# subpixel phases, no motion left, and the frames back on the original
+# coordinates, so the ground truth still describes them at any amplitude. Its
+# levels match the drift amplitudes that matter -- 4 px, where Cellpose
+# unexpectedly improves, and 8 px, where the finding lives, with 16 px to
+# bound the two.
+#
+# 3 zero + 2 components x 7 amplitudes x 3 seeds + 3 constant x 3 seeds
+# + 3 roundtrip x 3 seeds = 63 tasks, indices 0-62. The first 54 are the
+# ones already run, so the new arm is indices 54-62:
+#
+#   sbatch.tinygpu --array=54-62 jobs/run_motion.sh
 #
 # No --mem: TinyGPU allocates RAM per GPU and rejects the flag.
 #
@@ -76,8 +96,11 @@ SERIES="${MOTION_SERIES:-02.00}"
 # regime the data actually sit in and the regime where correction fails.
 JITTER_LEVELS=(0.25 0.5 1.0 2.0 4.0 8.0 16.0)
 DRIFT_LEVELS=(1.0 2.0 4.0 8.0 16.0 32.0 64.0)
-# Fractional on purpose; see above.
+# Fractional on purpose; see above. Only the first two are readable: the
+# third exceeds the centroid matching radius.
 CONSTANT_LEVELS=(0.5 2.5 8.5)
+# The amplitudes of the drift arm this control prices.
+ROUNDTRIP_LEVELS=(4.0 8.0 16.0)
 SEEDS=(0 1 2)
 
 # The whole sweep as an explicit list, built once and indexed into. Modular
@@ -102,6 +125,13 @@ done
 for LEVEL in "${CONSTANT_LEVELS[@]}"; do
     for SEED_VALUE in "${SEEDS[@]}"; do
         PLAN+=("constant:0.0:${LEVEL}:${SEED_VALUE}")
+    done
+done
+# The control with no ceiling. It takes the drift field too, since the ramp
+# it applies forwards and backwards is the drift arm's own.
+for LEVEL in "${ROUNDTRIP_LEVELS[@]}"; do
+    for SEED_VALUE in "${SEEDS[@]}"; do
+        PLAN+=("roundtrip:0.0:${LEVEL}:${SEED_VALUE}")
     done
 done
 

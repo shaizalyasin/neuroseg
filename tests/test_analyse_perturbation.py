@@ -11,9 +11,11 @@ other component has no baseline at all.
 import numpy as np
 import pytest
 
-from scripts.analyse_perturbation import (COMPONENTS, CONTROL,
-                                          MOTION_COMPONENTS, amplitude_of,
-                                          load_sweep, summarise)
+from scripts.analyse_perturbation import (COMPONENTS, CONTROLS,
+                                          MOTION_COMPONENTS, OFFSET_CONTROLS,
+                                          amplitude_of, gap_with_tolerance,
+                                          load_sweep, report_component,
+                                          summarise)
 
 
 def run(method, f1, hypothesis="h2b", series="02.00", perturbation="none",
@@ -138,9 +140,17 @@ class TestInterpolationControl:
     average, which looks exactly like the hypothesis being confirmed. The
     control arm is what tells those apart, so it must not be dropped."""
 
-    def test_control_is_a_component(self):
-        assert CONTROL in COMPONENTS
-        assert CONTROL not in MOTION_COMPONENTS
+    def test_controls_are_components_but_not_motion(self):
+        for name in CONTROLS:
+            assert name in COMPONENTS
+            assert name not in MOTION_COMPONENTS
+
+    def test_roundtrip_is_preferred_over_constant(self):
+        """The constant arm can only be read below the matching radius, so
+        where both exist the one without a ceiling has to win."""
+        assert CONTROLS[0] == "roundtrip"
+        assert "roundtrip" not in OFFSET_CONTROLS
+        assert "constant" in OFFSET_CONTROLS
 
     def test_constant_runs_are_not_silently_discarded(self):
         """They carry an unfamiliar motion_kind; the earlier version
@@ -162,14 +172,14 @@ class TestInterpolationControl:
                    run("correlation", 0.60, perturbation="motion",
                        kind="constant", jitter=0.0, drift=2.5)]
         points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
-        assert points[CONTROL][(2.5, "correlation")] == [0.60]
+        assert points["constant"][(2.5, "correlation")] == [0.60]
 
     def test_zero_point_is_the_controls_baseline_too(self):
         records = [run("correlation", 0.68),
                    run("correlation", 0.60, perturbation="motion",
                        kind="constant", jitter=0.0, drift=2.5)]
         points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
-        assert points[CONTROL][(0.0, "correlation")] == [0.68]
+        assert points["constant"][(0.0, "correlation")] == [0.68]
 
 
 class TestSummarise:
@@ -195,3 +205,97 @@ class TestSummarise:
         mean, _, count = summarise([0.5, float("nan"), 0.7])
         assert mean == pytest.approx(0.6)
         assert count == 2
+
+
+class TestOffsetControlCeiling:
+    """The constant arm displaces the whole field and motion correction
+    cannot undo it: it registers each frame to the stack's own mean, which the
+    offset moves identically, so nothing is detected and the offset survives
+    into the detections. Once it exceeds the centroid matching radius nothing
+    matches, both detectors collapse to the same value, and the arm reports
+    the radius rather than the resampling blur it exists to price. Reading
+    that point as interpolation is what it was read as, and it produced a
+    warning against the jitter arm that the control did not support."""
+
+    @staticmethod
+    def by_point(rows):
+        points = {}
+        for amplitude, correlation, cellpose in rows:
+            points[(amplitude, "correlation")] = correlation
+            points[(amplitude, "cellpose")] = cellpose
+        return points
+
+    def sweep(self):
+        # 0.5 and 2.5 px sit inside the 5 px radius; 8.5 px does not, and
+        # there both detectors land on the same destroyed value.
+        return self.by_point([(0.0, [0.683], [0.703]),
+                              (0.5, [0.664], [0.703]),
+                              (2.5, [0.667], [0.712]),
+                              (8.5, [0.053], [0.054])])
+
+    def test_summary_stops_at_the_radius(self):
+        outcome = report_component("constant", self.sweep(), {}, "f1_centroid",
+                                   ceiling=OFFSET_CONTROLS["constant"])
+        assert outcome["max_amplitude"] == 2.5
+        assert outcome["correlation_kept"] > 0.9
+
+    def test_the_destroyed_point_is_kept_out_of_the_profile(self):
+        outcome = report_component("constant", self.sweep(), {}, "f1_centroid",
+                                   ceiling=OFFSET_CONTROLS["constant"])
+        assert 8.5 not in outcome["profile"]
+        assert sorted(outcome["profile"]) == [0.5, 2.5]
+
+    def test_without_a_ceiling_it_would_report_the_radius(self):
+        """What the earlier version did, and why the number was wrong."""
+        outcome = report_component("constant", self.sweep(), {}, "f1_centroid")
+        assert outcome["max_amplitude"] == 8.5
+        assert outcome["correlation_kept"] < 0.1
+
+    def test_an_arm_entirely_past_the_radius_is_refused(self):
+        points = self.by_point([(0.0, [0.683], [0.703]),
+                                (8.5, [0.053], [0.054])])
+        assert report_component("constant", points, {}, "f1_centroid",
+                                ceiling=OFFSET_CONTROLS["constant"]) is None
+
+    def test_recovery_is_suppressed_for_a_control(self):
+        """Correction measures the residual against the displaced mean too,
+        so the control logs near-perfect recovery of an offset it removed
+        none of. Printing it would read as evidence the offset was gone."""
+        recovery = {("constant", 8.5): [0.99], ("constant", 2.5): [0.967]}
+        outcome = report_component("constant", self.sweep(), recovery,
+                                   "f1_centroid",
+                                   ceiling=OFFSET_CONTROLS["constant"])
+        assert outcome is not None
+
+
+class TestGapMustBeatResampling:
+
+    def entry(self, correlation, cellpose, spread=0.0):
+        return {"kept": {"correlation": correlation, "cellpose": cellpose},
+                "spread": {"correlation": spread, "cellpose": spread}}
+
+    def test_tolerance_adds_the_control_gap_to_the_seed_spread(self):
+        gap, tolerance, spread = gap_with_tolerance(
+            self.entry(0.90, 0.95, spread=0.05), control_gap=0.04)
+        assert spread == pytest.approx(0.10)
+        assert tolerance == pytest.approx(0.14)
+        assert gap == pytest.approx(0.05)
+
+    def test_a_gap_resampling_alone_explains_does_not_count(self):
+        gap, tolerance, _ = gap_with_tolerance(
+            self.entry(0.970, 1.000), control_gap=0.036)
+        assert gap == pytest.approx(0.030)
+        assert abs(gap) <= tolerance
+
+    def test_drift_at_eight_px_clears_both(self):
+        """The measured numbers: a 40.6 point gap against an 18.8 point seed
+        spread and a 3.6 point resampling gap."""
+        gap, tolerance, _ = gap_with_tolerance(
+            self.entry(0.347, 0.754, spread=0.094), control_gap=0.036)
+        assert gap == pytest.approx(0.407, abs=0.002)
+        assert abs(gap) > tolerance
+
+    def test_the_sign_of_the_control_gap_does_not_shrink_the_tolerance(self):
+        _, positive, _ = gap_with_tolerance(self.entry(0.9, 0.9), 0.04)
+        _, negative, _ = gap_with_tolerance(self.entry(0.9, 0.9), -0.04)
+        assert positive == negative

@@ -23,8 +23,8 @@ from src.data_loading import (frame_rate, load_data, load_neurofinder,
 from src.data_preprocessing import (BACKGROUND_STAGE, DFF_WINDOW_SECONDS,
                                     frame_displacements, motion_correct,
                                     preprocess)
-from src.perturb import (MOTION_KINDS, apply_shifts, recovery_fraction,
-                         synthetic_shifts)
+from src.perturb import (MOTION_KINDS, apply_roundtrip, apply_shifts,
+                         recovery_fraction, synthetic_shifts)
 from src.evaluate import score
 from src.fuse import fuse_decision, fuse_scores, fusion_channels, projections
 from src.logger import log_run, new_uid, snr_summary
@@ -283,11 +283,21 @@ def perturb_input(stack, args, series):
     injected = None
     if wants_motion:
         seed = args.seed if args.motion_seed is None else args.motion_seed
-        injected = synthetic_shifts(stack.shape[0],
-                                    jitter_px=args.motion_jitter,
-                                    drift_px=args.motion_drift,
-                                    kind=args.motion_kind, seed=seed)
-        stack = apply_shifts(stack, injected, in_place=True)
+        shifts = synthetic_shifts(stack.shape[0],
+                                  jitter_px=args.motion_jitter,
+                                  drift_px=args.motion_drift,
+                                  kind=args.motion_kind, seed=seed)
+        if args.motion_kind == "roundtrip":
+            stack = apply_roundtrip(stack, shifts, in_place=True)
+            # Resampled twice with the drift arm's own subpixel phases, but
+            # back on the original coordinates. Nothing is left for motion
+            # correction to remove, so the recovery figure is undefined
+            # rather than zero, and reporting the ramp as injected would
+            # claim a displacement this stack does not carry.
+            injected = np.zeros_like(shifts)
+        else:
+            injected = shifts
+            stack = apply_shifts(stack, injected, in_place=True)
         record["perturbation"] = ("movie+motion" if args.movie else "motion")
         record["motion_jitter_px"] = args.motion_jitter
         record["motion_drift_px"] = args.motion_drift

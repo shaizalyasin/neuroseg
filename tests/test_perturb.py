@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 
 from scripts.measure_motion import summarise_motion
-from src.perturb import (MOTION_KINDS, apply_shifts, recovery_fraction,
-                         synthetic_shifts)
+from src.perturb import (MOTION_KINDS, apply_roundtrip, apply_shifts,
+                         recovery_fraction, synthetic_shifts)
 
 N_FRAMES = 400
 
@@ -215,3 +215,112 @@ class TestRecoveryFraction:
     def test_shape_mismatch_is_refused(self):
         with pytest.raises(ValueError, match="mismatch"):
             recovery_fraction(np.zeros((10, 2)), np.zeros((9, 2)))
+
+
+class TestRoundtripControl:
+    """The control the constant arm cannot be above the matching radius.
+
+    A motion arm resamples each frame twice, once injecting and once
+    correcting, and that alone costs the detectors something. Pricing it
+    needs a stack put through the same two resamplings with no motion left
+    and no offset from the ground truth, which is what applying a
+    displacement and then its negative gives."""
+
+    @staticmethod
+    def stack(n_frames=24, size=96):
+        """Blobs on a background, not white noise. Phase correlation needs
+        structure to lock onto, and so does the pipeline."""
+        rng = np.random.default_rng(0)
+        grid = np.arange(size)
+        base = np.full((size, size), 100.0)
+        for _ in range(12):
+            cy, cx = rng.integers(12, size - 12, size=2)
+            radius = rng.uniform(3.0, 6.0)
+            distance = ((grid[:, None] - cy) ** 2
+                        + (grid[None, :] - cx) ** 2) / (2 * radius ** 2)
+            base += 400.0 * np.exp(-distance)
+        return np.repeat(base[None].astype(np.float32), n_frames, axis=0)
+
+    def test_kind_is_offered(self):
+        assert "roundtrip" in MOTION_KINDS
+
+    def test_it_returns_the_drift_arms_ramp(self):
+        """So the control resamples with the same subpixel phases as the arm
+        it is pricing, rather than phases of its own."""
+        ramp = synthetic_shifts(500, drift_px=8.0, kind="roundtrip", seed=1)
+        drift = synthetic_shifts(500, drift_px=8.0, kind="drift", seed=1)
+        np.testing.assert_allclose(ramp, drift)
+
+    def test_jitter_is_not_injected(self):
+        """It is the drift arm's control, so a jitter request must not leak
+        into it and make it a motion arm by accident."""
+        shifts = synthetic_shifts(200, jitter_px=4.0, drift_px=8.0,
+                                  kind="roundtrip", seed=0)
+        steps = np.linalg.norm(np.diff(shifts, axis=0), axis=1)
+        assert np.allclose(steps, steps[0], atol=1e-9)
+
+    def test_the_field_comes_back_to_where_it_started(self):
+        """On the original coordinates, so the ground truth still describes
+        the frames -- at 12 px, well past the 5 px matching radius where the
+        constant arm stops being readable. That is the whole point of it."""
+        from skimage.registration import phase_cross_correlation
+        stack = self.stack()
+        shifts = synthetic_shifts(len(stack), drift_px=12.0,
+                                  kind="roundtrip", seed=0)
+        out = apply_roundtrip(stack, shifts)
+        offset, _, _ = phase_cross_correlation(stack.mean(axis=0),
+                                               out.mean(axis=0),
+                                               upsample_factor=10)
+        assert np.linalg.norm(offset) < 0.5
+
+    def test_the_constant_arm_does_not(self):
+        """The reason this control exists. A constant offset leaves the field
+        displaced by its full amplitude, and motion correction cannot undo it
+        because it registers to the stack's own mean, which the offset moves
+        identically. Past the 5 px matching radius the arm reports the radius
+        rather than the resampling it was meant to price."""
+        from skimage.registration import phase_cross_correlation
+        from src.data_preprocessing import motion_correct
+        from src.evaluate import CENTROID_THRESHOLD_PX
+        stack = self.stack()
+        shifts = synthetic_shifts(len(stack), drift_px=12.0,
+                                  kind="constant", seed=0)
+        corrected = motion_correct(apply_shifts(stack, shifts))
+        offset, _, _ = phase_cross_correlation(stack.mean(axis=0),
+                                               corrected.mean(axis=0),
+                                               upsample_factor=10)
+        # Every detection lands this far from its labelled centroid, so past
+        # the radius none of them match and both detectors fall together.
+        assert np.linalg.norm(offset) > CENTROID_THRESHOLD_PX
+
+    def test_it_does_resample_rather_than_doing_nothing(self):
+        """A control that silently returned the stack untouched would price
+        resampling at zero and quietly licence every motion arm."""
+        stack = self.stack()
+        shifts = synthetic_shifts(len(stack), drift_px=12.0,
+                                  kind="roundtrip", seed=0)
+        out = apply_roundtrip(stack, shifts)
+        assert not np.array_equal(out, stack)
+        assert out.std() < stack.std()
+
+    def test_in_place_matches_the_copy(self):
+        shifts = synthetic_shifts(24, drift_px=6.0, kind="roundtrip", seed=0)
+        copied = apply_roundtrip(self.stack(), shifts)
+        scratch = self.stack()
+        in_place = apply_roundtrip(scratch, shifts, in_place=True)
+        assert in_place is scratch
+        np.testing.assert_allclose(in_place, copied)
+
+    def test_zero_amplitude_is_the_untouched_stack(self):
+        """Shared zero point with every other arm: nothing injected has to
+        mean nothing resampled, or the sweeps would not share a baseline."""
+        stack = self.stack()
+        shifts = synthetic_shifts(len(stack), drift_px=0.0,
+                                  kind="roundtrip", seed=0)
+        assert apply_roundtrip(stack, shifts) is stack
+
+    def test_recovery_is_undefined_rather_than_zero(self):
+        """Nothing is left for correction to remove, so there is no fraction
+        of it to report. A 0.0 would read as correction having failed."""
+        zeros = np.zeros((10, 2))
+        assert np.isnan(recovery_fraction(zeros, zeros))

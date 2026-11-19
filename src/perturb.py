@@ -33,7 +33,7 @@ from tqdm import tqdm
 # Imported there rather than here to keep this module free of script imports.
 EDGE_FRACTION = 0.1
 
-MOTION_KINDS = ("jitter", "drift", "both", "constant")
+MOTION_KINDS = ("jitter", "drift", "both", "constant", "roundtrip")
 
 
 def _measured_jitter(shifts: np.ndarray) -> float:
@@ -84,9 +84,23 @@ def synthetic_shifts(n_frames: int, jitter_px: float = 0.0,
         recording, along one randomly chosen direction.
     kind : str
         'jitter' or 'drift' injects one component alone, which is how the two
-        are told apart. 'both' injects them together. 'constant' displaces
-        every frame by the same `drift_px` offset: no relative motion at all,
-        so it isolates the blur that resampling itself introduces.
+        are told apart. 'both' injects them together.
+
+        The remaining two are controls for the resampling that injection and
+        correction each perform, rather than kinds of motion. 'constant'
+        displaces every frame by the same `drift_px` offset, so there is no
+        relative motion to correct. 'roundtrip' returns the same ramp as
+        'drift', to be applied forwards and then backwards by
+        `apply_roundtrip`.
+
+        'constant' is only interpretable below the centroid matching radius.
+        Correction registers each frame to the stack's own mean, which a
+        constant offset displaces identically, so the offset survives
+        correction untouched and the detections sit that far from the ground
+        truth. Once the offset exceeds the matching radius, nothing matches
+        and the arm reports the radius rather than the blur. 'roundtrip' has
+        no such ceiling: it resamples twice with the real subpixel phases of
+        the drift arm and lands back on the original coordinates.
     seed : int
         Fixes the draw. Needed for real error bars here, unlike elsewhere in
         the pipeline: this is the one stage with a random component.
@@ -121,7 +135,7 @@ def synthetic_shifts(n_frames: int, jitter_px: float = 0.0,
         # and the component stays zero rather than being scaled by nothing.
         shifts += _scaled_to(offsets, jitter_px, _measured_jitter)
 
-    if kind in ("drift", "both") and drift_px > 0:
+    if kind in ("drift", "both", "roundtrip") and drift_px > 0:
         ramp = np.linspace(0.0, 1.0, n_frames)[:, None] * direction
         shifts += _scaled_to(ramp, drift_px, _measured_drift)
 
@@ -168,6 +182,23 @@ def apply_shifts(stack: np.ndarray, shifts: np.ndarray,
     for i in tqdm(range(stack.shape[0]), desc="Injecting motion"):
         out[i] = ndshift(stack[i], shifts[i], mode="nearest")
     return out
+
+
+def apply_roundtrip(stack: np.ndarray, shifts: np.ndarray,
+                    in_place: bool = False) -> np.ndarray:
+    """Resample twice with the given displacements and no net movement.
+
+    This is the control the `constant` kind cannot be above the centroid
+    matching radius. A real motion arm resamples each frame twice -- once
+    injecting, once correcting -- and that alone costs the detectors
+    something. Measuring the cost needs a stack that has been through the
+    same two resamplings with the same subpixel phases but has no motion
+    left in it, and that is what applying `shifts` and then `-shifts` gives:
+    the frames return to the original coordinates, so the ground truth still
+    describes them, at any amplitude.
+    """
+    moved = apply_shifts(stack, shifts, in_place=in_place)
+    return apply_shifts(moved, -shifts, in_place=in_place)
 
 
 def recovery_fraction(injected: np.ndarray, residual: np.ndarray) -> float:
