@@ -76,6 +76,10 @@ echo
 python scripts/preflight.py --series "${SERIES}" --quick
 echo
 
+# The identifier of the run this task produces, so the table below describes
+# THIS run rather than whichever run of the same recording finished last.
+UID_FILE="${NEUROSEG_OUTPUT}/uid_${SLURM_ARRAY_JOB_ID:-local}_${INDEX}.txt"
+
 python -u main.py \
     --series "${SERIES}" \
     --method both \
@@ -84,6 +88,7 @@ python -u main.py \
     --gpu \
     --hypothesis h1 \
     --seed 0 \
+    --uid-file "${UID_FILE}" \
     --notes "full length, all conditions, array task ${INDEX}"
 
 echo
@@ -91,5 +96,7 @@ echo "finished    : $(date --iso-8601=seconds)"
 
 # Per-neuron detection and activity table, from the run just logged. Needed
 # for the activity-bias analysis, which has to cover every series rather than
-# only the ones run through run_series.sh.
-python -u scripts/analyse_neurons.py --series "${SERIES}"
+# only the ones run through run_series.sh. Pinned by uid: with two arrays on
+# one recording, "newest for this series" is the other array's run.
+python -u scripts/analyse_neurons.py --uid-file "${UID_FILE}"
+rm -f "${UID_FILE}"

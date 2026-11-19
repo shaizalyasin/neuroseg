@@ -87,6 +87,12 @@ echo
 python scripts/preflight.py --series "${SERIES}" --quick
 echo
 
+# The identifier of the run this task produces, so the table below describes
+# THIS run rather than whichever run of the same recording finished last.
+# Two arrays touching one series is not hypothetical: it already cost 02.00
+# its max-projection table, with no error and no skipped-series message.
+UID_FILE="${NEUROSEG_OUTPUT}/uid_${SLURM_ARRAY_JOB_ID:-local}_${INDEX}.txt"
+
 python -u main.py \
     --series "${SERIES}" \
     --method both \
@@ -95,6 +101,7 @@ python -u main.py \
     --gpu \
     --hypothesis h3 \
     --seed 0 \
+    --uid-file "${UID_FILE}" \
     --notes "max projection, H3 mechanism, array task ${INDEX}"
 
 echo
@@ -102,5 +109,6 @@ echo "finished    : $(date --iso-8601=seconds)"
 
 # The per-neuron table is what check_projection.py reads. It is named after
 # this run group, so it sits alongside the mean-projection table rather than
-# replacing it.
-python -u scripts/analyse_neurons.py --series "${SERIES}"
+# replacing it. Pinned by uid, not by series: see above.
+python -u scripts/analyse_neurons.py --uid-file "${UID_FILE}"
+rm -f "${UID_FILE}"

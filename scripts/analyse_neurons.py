@@ -37,6 +37,16 @@ def parse_args():
         description="Per-neuron detection and activity analysis of logged runs")
     parser.add_argument("--series", default=None,
                         help="Restrict to one series, e.g. 02.00")
+    parser.add_argument("--uid", default=None,
+                        help="Describe this exact run group rather than the "
+                             "newest for the series. A job that just "
+                             "produced a run should pass it: with two arrays "
+                             "touching one recording at once, 'newest' is "
+                             "whichever finished last, and the table then "
+                             "describes the other job's run")
+    parser.add_argument("--uid-file", default=None,
+                        help="Read --uid from this file, which main.py "
+                             "writes when given --uid-file")
     parser.add_argument("--activity", default="peak_dff",
                         choices=["peak_dff", "n_events", "event_rate_hz",
                                  "mean_dff"],
@@ -66,6 +76,38 @@ def group_runs(records: list) -> dict:
             continue
         groups.setdefault(uid[: -len(method) - 1], {})[method] = record
     return groups
+
+
+def named_group(groups: dict, uid: str, methods: list = None):
+    """One run group by name, with the reason it is unusable if it is.
+
+    Pinning by name is what makes a job's own table its own. Falling back to
+    the newest group when the name is absent would reintroduce exactly the
+    error this avoids, so an absent or unusable name is an error.
+    """
+    base = uid[:-1] if uid.endswith("-") else uid
+    by_method = groups.get(base)
+    if by_method is None:
+        # A uid with the method suffix still attached is the likeliest slip.
+        for method in ("cellpose", "correlation"):
+            if base.endswith(f"-{method}"):
+                by_method = groups.get(base[: -len(method) - 1])
+                if by_method is not None:
+                    base = base[: -len(method) - 1]
+                    break
+    if by_method is None:
+        raise SystemExit(
+            f"No logged run group '{base}' with stored match lists. The run "
+            "may have failed before logging, or the uid may be from a "
+            "different output directory.")
+    if len(by_method) < 2:
+        raise SystemExit(
+            f"Run group '{base}' logged only {len(by_method)} method(s); two "
+            "are needed to compare detections.")
+    if methods and not set(methods).issubset(by_method):
+        raise SystemExit(
+            f"Run group '{base}' has {sorted(by_method)}, not {methods}.")
+    return base, by_method
 
 
 def latest_group(groups: dict, series: str = None, methods: list = None):
@@ -140,7 +182,20 @@ def main():
         return
 
     groups = group_runs(records)
-    base, by_method = latest_group(groups, args.series, args.methods)
+    uid = args.uid
+    if uid is None and args.uid_file:
+        path = Path(args.uid_file)
+        if not path.exists():
+            raise SystemExit(f"No uid file at {path}; the run that was "
+                             "supposed to write it did not get that far.")
+        uid = path.read_text().strip()
+        if not uid:
+            raise SystemExit(f"{path} is empty.")
+
+    if uid:
+        base, by_method = named_group(groups, uid, args.methods)
+    else:
+        base, by_method = latest_group(groups, args.series, args.methods)
     if base is None:
         print("No run with two or more methods and stored match lists found."
               + (f" (series {args.series})" if args.series else "")

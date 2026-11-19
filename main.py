@@ -136,6 +136,12 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--hypothesis", default="baseline")
     parser.add_argument("--notes", default="")
+    parser.add_argument("--uid-file", default=None, metavar="PATH",
+                        help="Write this run's identifier here, so a job can "
+                             "tell analyse_neurons.py which run to describe. "
+                             "Without it that script takes the newest run "
+                             "for the series, which is the wrong one "
+                             "whenever two arrays touch the same recording")
     parser.add_argument("--from-config", default=None, metavar="PATH",
                         help="Re-run a logged experiment from its "
                              "experiments/configs/config_<uid>.yaml. Every "
@@ -588,6 +594,15 @@ def main():
     for method, (metrics, config) in results.items():
         log_run(f"{uid}-{method}", {**config, "runtime_s": round(runtime, 1)},
                 metrics)
+
+    # Written after logging, never before: the file says "this run exists in
+    # the log", and a uid handed out for a run that then failed would send
+    # the next stage looking for something that was never written.
+    if args.uid_file:
+        uid_path = Path(args.uid_file)
+        uid_path.parent.mkdir(parents=True, exist_ok=True)
+        uid_path.write_text(uid)
+        print(f"  run identifier -> {uid_path}")
 
     # Step 5: figures.
     print("\nSTEP 5: Saving figures")
