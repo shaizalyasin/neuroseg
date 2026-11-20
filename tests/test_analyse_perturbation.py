@@ -13,9 +13,10 @@ import pytest
 
 from scripts.analyse_perturbation import (COMPONENTS, CONTROLS,
                                           MOTION_COMPONENTS, OFFSET_CONTROLS,
-                                          amplitude_of, gap_with_tolerance,
-                                          load_sweep, report_component,
-                                          summarise)
+                                          VERDICTS, amplitude_of, comparable,
+                                          excess_over_control, load_sweep,
+                                          paired_excess, report_component,
+                                          seeds_at, summarise, verdict_for)
 
 
 def run(method, f1, hypothesis="h2b", series="02.00", perturbation="none",
@@ -77,7 +78,7 @@ class TestLoadSweep:
         records = [run("correlation", 0.5), run("cellpose", 0.7),
                    jitter_run("correlation", 0.2, 4.0),
                    drift_run("cellpose", 0.4, 8.0)]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         for component in COMPONENTS:
             assert (0.0, "correlation") in points[component] or \
                    (0.0, "cellpose") in points[component]
@@ -87,7 +88,7 @@ class TestLoadSweep:
     def test_seeds_accumulate_at_one_amplitude(self):
         records = [jitter_run("correlation", v, 2.0, seed=s)
                    for s, v in enumerate((0.30, 0.32, 0.28))]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert sorted(points["jitter"][(2.0, "correlation")]) == [0.28, 0.30,
                                                                    0.32]
 
@@ -97,39 +98,39 @@ class TestLoadSweep:
         possibly a different commit."""
         records = [run("cellpose", 0.99, hypothesis="h1"),
                    jitter_run("cellpose", 0.5, 2.0)]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert (0.0, "cellpose") not in points["jitter"]
 
     def test_series_filter(self):
         records = [jitter_run("cellpose", 0.5, 2.0, series="02.00"),
                    jitter_run("cellpose", 0.3, 2.0, series="01.00")]
-        points, _, seen = load_sweep(records, "h2b", "02.00", "f1_centroid")
+        points, _, _, _, seen = load_sweep(records, "h2b", "02.00", "f1_centroid")
         assert seen == ["02.00"]
         assert points["jitter"][(2.0, "cellpose")] == [0.5]
 
     def test_fused_conditions_are_ignored(self):
         records = [jitter_run("fusion_channels", 0.6, 2.0),
                    jitter_run("cellpose", 0.5, 2.0)]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert (2.0, "fusion_channels") not in points["jitter"]
 
     def test_non_numeric_metric_is_skipped(self):
         records = [jitter_run("cellpose", "", 2.0),
                    jitter_run("cellpose", 0.5, 2.0)]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert points["jitter"][(2.0, "cellpose")] == [0.5]
 
     def test_recovery_is_collected_per_amplitude(self):
         records = [jitter_run("cellpose", 0.5, 2.0, recovery=0.9),
                    jitter_run("cellpose", 0.4, 4.0, recovery=0.6)]
-        _, recovery, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        _, recovery, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert recovery[("jitter", 2.0)] == [0.9]
         assert recovery[("jitter", 4.0)] == [0.6]
 
     def test_clean_runs_contribute_no_recovery(self):
         """Nothing was injected, so there is nothing to have recovered.
         A 0.0 would read as correction having failed completely."""
-        _, recovery, _ = load_sweep([run("cellpose", 0.7)], "h2b", None,
+        _, recovery, _, _, _ = load_sweep([run("cellpose", 0.7)], "h2b", None,
                                     "f1_centroid")
         assert not recovery
 
@@ -171,14 +172,14 @@ class TestInterpolationControl:
         records = [run("correlation", 0.68), run("cellpose", 0.70),
                    run("correlation", 0.60, perturbation="motion",
                        kind="constant", jitter=0.0, drift=2.5)]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert points["constant"][(2.5, "correlation")] == [0.60]
 
     def test_zero_point_is_the_controls_baseline_too(self):
         records = [run("correlation", 0.68),
                    run("correlation", 0.60, perturbation="motion",
                        kind="constant", jitter=0.0, drift=2.5)]
-        points, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
+        points, _, _, _, _ = load_sweep(records, "h2b", None, "f1_centroid")
         assert points["constant"][(0.0, "correlation")] == [0.68]
 
 
@@ -268,34 +269,188 @@ class TestOffsetControlCeiling:
         assert outcome is not None
 
 
-class TestGapMustBeatResampling:
+class TestExcessOverControl:
+    """A motion arm's gap minus the gap resampling alone opens, at the same
+    amplitude. The control turned out to be strongly amplitude-dependent --
+    +1.0% at 4 px, +13.2% at 8 px, +31.7% at 16 px on 02.00 -- so which
+    amplitude it is read at decides the answer."""
 
-    def entry(self, correlation, cellpose, spread=0.0):
+    @staticmethod
+    def entry(correlation, cellpose, spread=0.0):
         return {"kept": {"correlation": correlation, "cellpose": cellpose},
                 "spread": {"correlation": spread, "cellpose": spread}}
 
-    def test_tolerance_adds_the_control_gap_to_the_seed_spread(self):
-        gap, tolerance, spread = gap_with_tolerance(
-            self.entry(0.90, 0.95, spread=0.05), control_gap=0.04)
-        assert spread == pytest.approx(0.10)
-        assert tolerance == pytest.approx(0.14)
-        assert gap == pytest.approx(0.05)
-
-    def test_a_gap_resampling_alone_explains_does_not_count(self):
-        gap, tolerance, _ = gap_with_tolerance(
-            self.entry(0.970, 1.000), control_gap=0.036)
-        assert gap == pytest.approx(0.030)
-        assert abs(gap) <= tolerance
-
-    def test_drift_at_eight_px_clears_both(self):
-        """The measured numbers: a 40.6 point gap against an 18.8 point seed
-        spread and a 3.6 point resampling gap."""
-        gap, tolerance, _ = gap_with_tolerance(
-            self.entry(0.347, 0.754, spread=0.094), control_gap=0.036)
+    def test_the_control_gap_is_subtracted_not_added(self):
+        gap, control_gap, excess, _ = excess_over_control(
+            self.entry(0.347, 0.754), self.entry(0.876, 1.008))
         assert gap == pytest.approx(0.407, abs=0.002)
-        assert abs(gap) > tolerance
+        assert control_gap == pytest.approx(0.132, abs=0.002)
+        assert excess == pytest.approx(0.275, abs=0.002)
 
-    def test_the_sign_of_the_control_gap_does_not_shrink_the_tolerance(self):
-        _, positive, _ = gap_with_tolerance(self.entry(0.9, 0.9), 0.04)
-        _, negative, _ = gap_with_tolerance(self.entry(0.9, 0.9), -0.04)
-        assert positive == negative
+    def test_noise_counts_both_arms_seed_spreads(self):
+        """The control is three seeds too, and at 8 px its own correlation
+        spread was 34% -- larger than the effect. Ignoring it would call a
+        difference settled that its own control cannot resolve."""
+        _, _, _, noise = excess_over_control(
+            self.entry(0.347, 0.754, spread=0.05),
+            self.entry(0.876, 1.008, spread=0.10))
+        assert noise == pytest.approx(0.30)
+
+    def test_reading_the_control_at_the_wrong_amplitude_changes_the_answer(self):
+        """The bug this exists to prevent. The script read the control at its
+        own largest amplitude and applied it everywhere, charging an 8 px
+        comparison with 16 px of resampling, which turned drift from settled
+        into undecided."""
+        drift = self.entry(0.347, 0.754, spread=0.094)
+        at_eight = self.entry(0.876, 1.008, spread=0.002)
+        at_sixteen = self.entry(0.700, 1.017, spread=0.290)
+        _, _, right, right_noise = excess_over_control(drift, at_eight)
+        _, _, wrong, wrong_noise = excess_over_control(drift, at_sixteen)
+        assert abs(right) > right_noise
+        assert abs(wrong) < wrong_noise
+
+    def test_a_gap_resampling_fully_explains_leaves_no_excess(self):
+        _, _, excess, _ = excess_over_control(self.entry(0.90, 1.00),
+                                              self.entry(0.90, 1.00))
+        assert excess == pytest.approx(0.0)
+
+
+class TestComparable:
+    """Every amplitude all three arms reach, not one chosen point. The
+    answer depends on amplitude, and choosing a single point hid that."""
+
+    @staticmethod
+    def arm(profile):
+        return {"profile": {
+            amplitude: {"kept": {"correlation": correlation,
+                                 "cellpose": cellpose},
+                        "spread": {"correlation": 0.0, "cellpose": 0.0}}
+            for amplitude, correlation, cellpose in profile}}
+
+    def test_only_amplitudes_all_three_arms_reach(self):
+        jitter = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9), (16.0, 0.9, 0.9)])
+        drift = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9)])
+        control = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9), (16.0, 0.9, 0.9)])
+        assert [a for a, _ in comparable(jitter, drift, control)] == [4.0, 8.0]
+
+    def test_a_destroyed_detector_drops_the_amplitude(self):
+        """A ratio of two near-zero scores carries no information. Drift's
+        correlation arm reaches 0.5% of baseline at 16 px."""
+        jitter = self.arm([(8.0, 0.90, 0.89), (16.0, 0.23, 0.15)])
+        drift = self.arm([(8.0, 0.35, 0.75), (16.0, 0.005, 0.57)])
+        control = self.arm([(8.0, 0.88, 1.01), (16.0, 0.70, 1.02)])
+        assert [a for a, _ in comparable(jitter, drift, control)] == [8.0]
+
+    def test_a_control_missing_the_motion_amplitudes_compares_nothing(self):
+        jitter = self.arm([(8.0, 0.9, 0.9)])
+        drift = self.arm([(8.0, 0.9, 0.9)])
+        control = self.arm([(2.5, 0.9, 0.9)])
+        assert comparable(jitter, drift, control) == []
+
+    def test_each_row_carries_all_three_arms(self):
+        arm = self.arm([(8.0, 0.9, 0.9)])
+        rows = comparable(arm, arm, arm)
+        assert set(rows[0][1]) == {"jitter", "drift", "control"}
+
+
+class TestVerdictFor:
+    """The four outcomes, and that each names a different one."""
+
+    def test_the_predicted_interaction(self):
+        assert verdict_for({"jitter": 0.1, "drift": -0.1}) == "decomposition"
+
+    def test_the_weaker_claim(self):
+        assert verdict_for({"jitter": 0.1, "drift": 0.1}) == "temporal_only"
+
+    def test_the_opposite_of_the_prediction(self):
+        assert verdict_for({"jitter": -0.1, "drift": -0.1})             == "morphological_only"
+
+    def test_the_interaction_backwards(self):
+        assert verdict_for({"jitter": -0.1, "drift": 0.1}) == "reversed"
+
+    def test_every_verdict_has_text(self):
+        for gaps in ({"jitter": 0.1, "drift": -0.1},
+                     {"jitter": 0.1, "drift": 0.1},
+                     {"jitter": -0.1, "drift": -0.1},
+                     {"jitter": -0.1, "drift": 0.1}):
+            assert VERDICTS[verdict_for(gaps)]
+
+
+class TestSeedPairing:
+    """`synthetic_shifts` draws the shift direction first, so one seed gives
+    every arm the identical displacement sequence -- drift seed 1 and
+    roundtrip seed 1 are the same shifts. The direction decides how much
+    content a shift pushes off the frame edge, which with edge replication is
+    most of what the control costs, so it is a nuisance the arms share rather
+    than real uncertainty. Unpaired spreads charge it twice: at 8 px the
+    control's own correlation range was a third of its score, larger than the
+    effect being tested."""
+
+    @staticmethod
+    def arm(per_seed):
+        return {"by_seed": {seed: {"correlation": correlation,
+                                   "cellpose": cellpose}
+                            for seed, (correlation, cellpose)
+                            in per_seed.items()}}
+
+    def test_a_shared_nuisance_cancels(self):
+        """Both arms swing together across seeds. Unpaired, each swing is
+        noise; paired, the difference is constant and the noise is zero."""
+        motion = self.arm({0: (0.20, 0.75), 1: (0.50, 1.05), 2: (0.35, 0.90)})
+        control = self.arm({0: (0.60, 1.00), 1: (0.90, 1.30), 2: (0.75, 1.15)})
+        excesses = paired_excess(motion, control)
+        assert excesses.max() - excesses.min() == pytest.approx(0.0)
+        assert excesses.mean() == pytest.approx(0.15)
+
+    def test_real_differences_between_seeds_survive(self):
+        """Pairing must not flatten genuine variation, only the shared part."""
+        motion = self.arm({0: (0.30, 0.80), 1: (0.30, 0.60)})
+        control = self.arm({0: (0.30, 0.30), 1: (0.30, 0.30)})
+        excesses = paired_excess(motion, control)
+        assert excesses.tolist() == pytest.approx([0.50, 0.30])
+
+    def test_one_shared_seed_is_not_a_pairing(self):
+        motion = self.arm({0: (0.3, 0.8)})
+        control = self.arm({0: (0.3, 0.3), 1: (0.3, 0.3)})
+        assert paired_excess(motion, control) is None
+
+    def test_no_seeds_logged_falls_back(self):
+        """Older rows carry no motion_seed, and a silent empty pairing would
+        report an excess of zero as though it were measured."""
+        assert paired_excess({}, {}) is None
+
+    def test_a_non_finite_value_refuses_rather_than_dropping_a_seed(self):
+        """Dropping one arm's seed would unbalance the pair and quietly
+        reintroduce the direction variance."""
+        motion = self.arm({0: (0.3, 0.8), 1: (float("nan"), 0.6)})
+        control = self.arm({0: (0.3, 0.3), 1: (0.3, 0.3)})
+        assert paired_excess(motion, control) is None
+
+
+class TestSeedsAt:
+
+    def test_both_methods_per_seed(self):
+        points = {(8.0, "correlation", 0): 0.35, (8.0, "cellpose", 0): 0.53,
+                  (8.0, "correlation", 1): 0.30, (8.0, "cellpose", 1): 0.50}
+        found = seeds_at(points, 8.0, {"correlation": 0.70, "cellpose": 1.00})
+        assert sorted(found) == [0, 1]
+        assert found[0]["correlation"] == pytest.approx(0.5)
+        assert found[0]["cellpose"] == pytest.approx(0.53)
+
+    def test_a_half_present_seed_is_dropped(self):
+        """It cannot give a gap between the detectors, and filling the
+        missing half from the pooled mean would put back the variance
+        pairing removes."""
+        points = {(8.0, "correlation", 0): 0.35, (8.0, "cellpose", 0): 0.53,
+                  (8.0, "correlation", 1): 0.30}
+        found = seeds_at(points, 8.0, {"correlation": 0.70, "cellpose": 1.00})
+        assert sorted(found) == [0]
+
+    def test_other_amplitudes_are_not_mixed_in(self):
+        points = {(8.0, "correlation", 0): 0.35, (8.0, "cellpose", 0): 0.53,
+                  (4.0, "correlation", 0): 0.65, (4.0, "cellpose", 0): 0.70}
+        assert sorted(seeds_at(points, 4.0,
+                               {"correlation": 0.70, "cellpose": 1.00})) == [0]
+
+    def test_no_seed_points_is_empty_not_an_error(self):
+        assert seeds_at(None, 8.0, {"correlation": 0.7, "cellpose": 1.0}) == {}

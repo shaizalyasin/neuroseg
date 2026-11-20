@@ -188,10 +188,40 @@ levels match the drift amplitudes that matter. Nothing is left for correction
 to remove, so its recovery is undefined rather than zero -- a zero would read
 as correction having failed.
 
-`scripts/analyse_perturbation.py` prefers `roundtrip` where both are present,
-caps `constant` at the matching radius, and requires a motion arm's gap
-between the two detectors to beat the seed spread and the control's own gap
-added together.
+### Reading a motion arm against the control
+
+Three things about this comparison were got wrong before the control was run,
+and each is worth stating because each changed the answer.
+
+**The control's cost depends on amplitude.** On 02.00 the roundtrip gap is
++1.0% at 4 px, +13.2% at 8 px and +31.7% at 16 px. So it has to be read at
+the same amplitude as the arm it is pricing. Taking it from the far end of
+its own sweep charged an 8 px comparison with 16 px of resampling, which
+turned a settled result into an undecided one.
+
+**The seed is a pairing key, not only a replicate.** `synthetic_shifts` draws
+the shift direction first, so one seed gives every arm the identical
+displacement sequence -- `drift` seed 1 and `roundtrip` seed 1 are the same
+shifts. The direction decides how much content a shift pushes off the frame
+edge, and with edge replication that is most of what the control costs, so it
+is a nuisance the arms share rather than real uncertainty. Unpaired spreads
+charge it twice: at 8 px the control's own correlation range is a third of
+its score, larger than the effect being tested. Subtracting within a seed
+cancels it exactly, and `motion_seed` is logged on every row so no rerun is
+needed for it.
+
+**A gap does not say which detector moved.** At 4 px on 02.00 most of the gap
+is the morphological detector *improving*: injecting motion and correcting it
+dithers the sampling grid, which reduces fixed-pattern noise in a time
+average, and that is what Cellpose reads. "Motion damages temporal evidence"
+and "correcting motion improves morphological evidence" predict the same
+number and are not the same claim, so the two sides are reported apart.
+
+`scripts/analyse_perturbation.py` does all of this: it prefers `roundtrip`
+where both controls are present, caps `constant` at the matching radius,
+compares at every amplitude all three arms reach rather than one chosen
+point, pairs by seed where seeds are logged, and splits the gap into each
+detector's own change.
 
 ## Frame caps
 

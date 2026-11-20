@@ -68,6 +68,10 @@ CONTROLS = ("roundtrip", "constant")
 # only be read below this.
 OFFSET_CONTROLS = {"constant": CENTROID_THRESHOLD_PX}
 MOTION_COMPONENTS = ("jitter", "drift")
+# What F1 is made of. A fall in precision and a fall in recall cost it the
+# same and mean opposite things -- neurons invented against neurons missed --
+# and the resampling control turned out to need the distinction.
+PARTS = ("precision_centroid", "recall_centroid")
 HYPOTHESIS = "h2b"
 
 
@@ -115,6 +119,12 @@ def load_sweep(records, hypothesis, series, metric):
     """Scores grouped by component, amplitude and method."""
     points = defaultdict(lambda: defaultdict(list))
     recovery = defaultdict(list)
+    # Precision and recall alongside the headline metric, for one question
+    # the headline cannot answer: whether a fall is missed neurons or
+    # invented ones. They cost F1 the same and mean opposite things.
+    parts = defaultdict(lambda: defaultdict(list))
+    # One value per (amplitude, method, seed), for the paired comparison.
+    by_seed = defaultdict(dict)
     seen_series = set()
 
     for record in records:
@@ -137,11 +147,32 @@ def load_sweep(records, hypothesis, series, metric):
             continue
         seen_series.add(record.get("dataset"))
 
+        # The seed sets the shift direction, which is drawn first and so is
+        # the same for every arm given the same seed: drift seed 1 and
+        # roundtrip seed 1 are byte-identical displacement sequences. That
+        # makes the seed a pairing key, and pairing on it cancels the
+        # direction -- which is the dominant nuisance here, because the
+        # direction decides how many frame edges a shift pushes content off.
+        try:
+            seed = int(record.get("motion_seed"))
+        except (TypeError, ValueError):
+            seed = None
+
         # The zero point is shared: with nothing injected the two components
         # are the same run.
         targets = COMPONENTS if component is None else (component,)
         for name in targets:
             points[name][(amplitude, method)].append(value)
+            if seed is not None:
+                by_seed[name][(amplitude, method, seed)] = value
+            for part in PARTS:
+                try:
+                    component_value = float(record.get(part))
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(component_value):
+                    parts[name][(amplitude, method, part)].append(
+                        component_value)
 
         if component is not None:
             try:
@@ -150,7 +181,8 @@ def load_sweep(records, hypothesis, series, metric):
             except (TypeError, ValueError):
                 pass
 
-    return points, recovery, sorted(s for s in seen_series if s)
+    return (points, recovery, parts, by_seed,
+            sorted(s for s in seen_series if s))
 
 
 def summarise(values):
@@ -167,7 +199,28 @@ def summarise(values):
     return float(array.mean()), float(array.max() - array.min()), array.size
 
 
-def report_component(component, by_point, recovery, metric, ceiling=None):
+def seeds_at(seed_points, amplitude, baseline):
+    """Each seed's kept fraction at one amplitude, for both methods.
+
+    Only seeds that ran both methods: a half-present seed cannot give a gap
+    between the detectors, and filling the missing half from the pooled mean
+    would reintroduce exactly the variance pairing exists to remove.
+    """
+    if not seed_points:
+        return {}
+    found = {}
+    for (level, method, seed), value in seed_points.items():
+        if level == amplitude and method in METHODS:
+            found.setdefault(seed, {})[method] = value
+    return {seed: {method: (values[method] / baseline[method]
+                            if baseline[method] > 0 else float('nan'))
+                   for method in METHODS}
+            for seed, values in sorted(found.items())
+            if set(values) == set(METHODS)}
+
+
+def report_component(component, by_point, recovery, metric, ceiling=None,
+                     seed_points=None):
     amplitudes = sorted({amplitude for amplitude, _ in by_point})
     if len(amplitudes) < 2:
         print(f"\n  {component}: only {len(amplitudes)} amplitude(s); "
@@ -262,7 +315,11 @@ def report_component(component, by_point, recovery, metric, ceiling=None):
             # smaller than that is not a direction.
             "spread": {method: (entry[f"{method}_spread"] / baseline[method]
                                 if baseline[method] > 0 else float("nan"))
-                       for method in METHODS}}
+                       for method in METHODS},
+            # Per seed as well as pooled, so an arm and the control can be
+            # compared within a seed. The same seed gives both the identical
+            # shift direction, which is the nuisance worth cancelling.
+            "by_seed": seeds_at(seed_points, entry["amplitude"], baseline)}
 
     final = readable[-1]
     kept = {m: (final[m] / baseline[m] if baseline[m] > 0 else float("nan"))
@@ -276,40 +333,220 @@ def report_component(component, by_point, recovery, metric, ceiling=None):
             "profile": profile}
 
 
-def matched_comparison(jitter, drift, destroyed=0.10):
-    """Compare the two components at one amplitude they both reach.
+def excess_over_control(entry, control):
+    """A motion arm's gap with the resampling gap subtracted off.
 
-    Each component's own maximum is the wrong place to compare them: the
-    sweeps do not share a top value, and at their extremes both detectors are
-    destroyed, where a ratio of two near-zero scores carries no information.
-    This takes the largest amplitude present in both sweeps at which neither
-    detector has fallen below `destroyed` in either arm, which is the last
-    point where the comparison still describes a working pipeline.
-    """
-    shared = sorted(set(jitter["profile"]) & set(drift["profile"]),
-                    reverse=True)
-    for amplitude in shared:
-        entries = [jitter["profile"][amplitude], drift["profile"][amplitude]]
-        values = [entry["kept"][method]
-                  for entry in entries for method in METHODS]
-        if all(np.isfinite(v) and v > destroyed for v in values):
-            return amplitude, entries[0], entries[1]
-    return None, None, None
+    The quantity the hypothesis is about is how much motion separates the two
+    detectors, and the raw gap is not that: injection and correction resample
+    every frame, and resampling alone separates them. Subtracting the
+    control's gap at the SAME amplitude leaves the part motion is
+    responsible for.
 
+    At the same amplitude, not at the control's largest. The control's gap
+    turned out to depend strongly on amplitude -- +1.0% at 4 px, +13.2% at
+    8 px, +31.7% at 16 px on 02.00 -- so a single figure taken from one end
+    of it is wrong everywhere else, and taking it from the far end charged an
+    8 px comparison with 16 px of resampling.
 
-def gap_with_tolerance(entry, control_gap=0.0):
-    """How far apart the two detectors are, and how far apart is meaningful.
-
-    Two things have to be cleared before a gap counts as motion separating
-    the detectors. The seeds of the same condition already differ, by the two
-    detectors' spreads added together, so a gap inside that is a difference
-    between runs rather than between conditions. And resampling alone opens a
-    gap of its own, which the control measures; a motion arm that only
-    reproduces it has added nothing.
+    The tolerance is the noise in the difference, which is both arms' seed
+    spreads: the control is estimated from three seeds too, and at larger
+    amplitudes its own spread is the dominant term.
     """
     gap = entry["kept"]["cellpose"] - entry["kept"]["correlation"]
-    spread = sum(entry["spread"][method] for method in METHODS)
-    return gap, spread + abs(control_gap), spread
+    control_gap = (control["kept"]["cellpose"]
+                   - control["kept"]["correlation"])
+    noise = (sum(entry["spread"][method] for method in METHODS)
+             + sum(control["spread"][method] for method in METHODS))
+    return gap, control_gap, gap - control_gap, noise
+
+
+def paired_excess(entry, control):
+    """The same excess, formed seed by seed before averaging.
+
+    The seed sets the shift direction, and the direction decides how much
+    content a shift pushes off the frame edge -- which, with edge
+    replication, is most of what the control costs. So the direction is a
+    nuisance the arms share rather than a source of real uncertainty, and
+    unpaired spreads charge it twice: at 8 px the control's own correlation
+    range is a third of its score, larger than the effect being tested.
+
+    Because `synthetic_shifts` draws the direction first, the same seed gives
+    every arm the identical displacement sequence, so subtracting within a
+    seed cancels it exactly. Returns the per-seed excesses, or None when the
+    two arms do not share at least two seeds and there is nothing to pair.
+    """
+    shared = sorted(set(entry.get("by_seed", {}))
+                    & set(control.get("by_seed", {})))
+    if len(shared) < 2:
+        return None
+    excesses = []
+    for seed in shared:
+        arm = entry["by_seed"][seed]
+        reference = control["by_seed"][seed]
+        if not all(np.isfinite(v) for v in
+                   (*arm.values(), *reference.values())):
+            return None
+        gap = arm["cellpose"] - arm["correlation"]
+        control_gap = reference["cellpose"] - reference["correlation"]
+        excesses.append(gap - control_gap)
+    return np.asarray(excesses, dtype=float)
+
+
+VERDICTS = {
+    "decomposition": [
+        "The decomposition holds: jitter costs the temporal detector more",
+        "and drift costs the morphological one more, beyond what resampling",
+        "explains. The two components damage different evidence sources,",
+        "which is the interaction the hypothesis predicted."],
+    "temporal_only": [
+        "Only the weaker claim holds: the temporal detector loses more under",
+        "both components, so motion hurts it more without the two kinds",
+        "separating. Report it as that, not as the decomposition."],
+    "morphological_only": [
+        "The morphological detector loses more under both, which is the",
+        "opposite of the prediction. Check motion_recovery first: if",
+        "correction broke down, both detectors are reading a different",
+        "recording rather than a noisier one."],
+    "reversed": [
+        "The interaction runs the wrong way round: drift costs the temporal",
+        "detector more and jitter costs the morphological one more. That",
+        "refutes the stated mechanism and needs an explanation before it is",
+        "reported either way."],
+}
+
+
+def report_sides(entries, amplitude):
+    """Which detector moved, not just that they moved apart.
+
+    A gap says the two detectors ended up further apart; it does not say the
+    temporal one fell. On 02.00 at 4 px most of it is the morphological
+    detector IMPROVING -- injecting motion and correcting it dithers the
+    sampling grid, which reduces fixed-pattern noise in a time average, and
+    that is what Cellpose reads. "Motion damages temporal evidence" and
+    "correcting motion improves morphological evidence" predict the same gap
+    and are not the same claim, so the two sides are reported apart.
+    """
+    control = entries["control"]
+    print(f"\n  Each detector's own change at {amplitude:g} px, beyond "
+          f"resampling:")
+    print(f"  {'arm':>9}{'correlation':>14}{'cellpose':>11}")
+    for name in MOTION_COMPONENTS:
+        moved = {method: (entries[name]["kept"][method]
+                          - control["kept"][method]) for method in METHODS}
+        print(f"  {name:>9}{moved['correlation']:>+14.1%}"
+              f"{moved['cellpose']:>+11.1%}")
+
+    averaged = {method: float(np.mean(
+        [entries[name]["kept"][method] - control["kept"][method]
+         for name in MOTION_COMPONENTS])) for method in METHODS}
+    if averaged["cellpose"] > 0 and averaged["correlation"] < 0:
+        share = averaged["cellpose"] / (averaged["cellpose"]
+                                        - averaged["correlation"])
+        print(f"\n  The gap is {share:.0%} the morphological detector "
+              f"improving and\n  {1 - share:.0%} the temporal one degrading. "
+              f"Report it as both: a gap\n  driven by one detector getting "
+              f"better is not the other being\n  damaged, and the two predict "
+              f"the same number.")
+    elif averaged["cellpose"] > 0 and averaged["correlation"] > 0:
+        print("\n  Both detectors score higher than under resampling alone,"
+              "\n  so nothing here was damaged and the gap is a difference"
+              "\n  between two improvements. That needs explaining before it"
+              "\n  is reported as motion costing either of them anything.")
+
+
+def verdict_for(gaps):
+    """Which of the four outcomes a pair of excesses describes."""
+    jitter, drift = gaps["jitter"], gaps["drift"]
+    if jitter > 0 and drift < 0:
+        return "decomposition"
+    if jitter > 0 and drift > 0:
+        return "temporal_only"
+    if jitter < 0 and drift < 0:
+        return "morphological_only"
+    return "reversed"
+
+
+def comparable(jitter, drift, control, destroyed=0.10):
+    """Amplitudes all three arms reach with every detector still working.
+
+    Every amplitude, not one. The control's cost turned out to depend on
+    amplitude, and so does whether motion correction is still holding, so a
+    single chosen point hides the thing most worth knowing. A ratio of two
+    near-zero scores carries no information, so an amplitude where any arm
+    has fallen below `destroyed` is left out rather than compared.
+    """
+    shared = sorted(set(jitter["profile"]) & set(drift["profile"])
+                    & set(control["profile"]))
+    rows = []
+    for amplitude in shared:
+        entries = {"jitter": jitter["profile"][amplitude],
+                   "drift": drift["profile"][amplitude],
+                   "control": control["profile"][amplitude]}
+        values = [entry["kept"][method] for entry in entries.values()
+                  for method in METHODS]
+        if all(np.isfinite(v) and v > destroyed for v in values):
+            rows.append((amplitude, entries))
+    return rows
+
+
+def report_control(control, part_points=None):
+    """What resampling alone costs, and whether it misses or invents.
+
+    The control earns its own section because it turned out to be the
+    largest single effect in this sweep: two resamplings with no motion left
+    in the stack cost the temporal detector a third of its score at 16 px
+    while the morphological one does not move. Any reading of the motion
+    arms that does not subtract this is reporting the measurement.
+    """
+    name = control["component"]
+    ceiling = OFFSET_CONTROLS.get(name)
+    print(f"\n  Resampling control ({name}): what the measurement costs with"
+          f"\n  no motion left in the stack.")
+    print(f"  {'px':>7}{'correlation':>14}{'cellpose':>11}{'gap':>9}"
+          f"{'seed spread, corr':>20}")
+    for amplitude in sorted(control["profile"]):
+        entry = control["profile"][amplitude]
+        gap = entry["kept"]["cellpose"] - entry["kept"]["correlation"]
+        print(f"  {amplitude:>7g}{entry['kept']['correlation']:>13.1%}"
+              f"{entry['kept']['cellpose']:>11.1%}{gap:>+9.1%}"
+              f"{entry['spread']['correlation']:>19.1%}")
+
+    if ceiling is not None:
+        print(f"\n  Read below {ceiling:g} px only: this control offsets the "
+              f"whole field, and\n  past the centroid matching radius it "
+              f"reports the radius rather than\n  the blur. The roundtrip arm "
+              f"carries no such ceiling.")
+
+    if not part_points:
+        return
+    rows = []
+    for amplitude in sorted(control["profile"]):
+        precision, _, _ = summarise(part_points.get(
+            (amplitude, "correlation", "precision_centroid"), []))
+        recall, _, _ = summarise(part_points.get(
+            (amplitude, "correlation", "recall_centroid"), []))
+        if np.isfinite(precision) and np.isfinite(recall):
+            rows.append((amplitude, precision, recall))
+    if not rows:
+        return
+    print(f"\n  Does the temporal detector miss neurons or invent them?")
+    print(f"  {'px':>7}{'precision':>12}{'recall':>9}")
+    for amplitude, precision, recall in rows:
+        print(f"  {amplitude:>7g}{precision:>12.3f}{recall:>9.3f}")
+    first, last = rows[0], rows[-1]
+    lost_precision = first[1] - last[1]
+    lost_recall = first[2] - last[2]
+    if lost_precision > 2 * max(lost_recall, 1e-9):
+        print("  Precision falls and recall holds: resampling makes it invent")
+        print("  regions, rather than hiding neurons. Frames are shifted with")
+        print("  edge replication, so a band the width of the shift becomes")
+        print("  constant, and constant pixels correlate perfectly with their")
+        print("  neighbours -- which is what the correlation map thresholds "
+              "on.")
+    elif lost_recall > 2 * max(lost_precision, 1e-9):
+        print("  Recall falls and precision holds: resampling blurs the")
+        print("  per-pixel time series until real neurons stop correlating,")
+        print("  which is the cost the control was meant to measure.")
 
 
 def main():
@@ -321,8 +558,8 @@ def main():
         print("No logged runs found.", file=sys.stderr)
         return 1
 
-    points, recovery, series_seen = load_sweep(records, args.hypothesis,
-                                               args.series, args.metric)
+    points, recovery, parts, by_seed, series_seen = load_sweep(
+        records, args.hypothesis, args.series, args.metric)
     if not points:
         print(f"No runs logged under hypothesis {args.hypothesis!r}. Run "
               f"jobs/run_motion.sh, then rebuild experiments.csv.",
@@ -340,7 +577,8 @@ def main():
             continue
         outcome = report_component(component, points[component], recovery,
                                    args.metric,
-                                   ceiling=OFFSET_CONTROLS.get(component))
+                                   ceiling=OFFSET_CONTROLS.get(component),
+                                   seed_points=by_seed.get(component))
         if outcome:
             summaries.append(outcome)
 
@@ -364,100 +602,103 @@ def main():
     by_name = {e["component"]: e for e in summaries}
     control = next((by_name[name] for name in CONTROLS if name in by_name),
                    None)
-    control_gap = 0.0
     if control is None:
         print("\n  No resampling control was run, so a drop here cannot be "
               "told apart\n  from the cost of resampling the frames twice. "
               "Add the roundtrip arm.")
+        return 0
+    report_control(control, parts.get(control['component']))
+
+    if not set(MOTION_COMPONENTS) <= set(by_name):
+        return 0
+    jitter, drift = by_name["jitter"], by_name["drift"]
+
+    rows = comparable(jitter, drift, control)
+    if not rows:
+        print("\n  No amplitude is shared by both components and the control"
+              "\n  with every detector still working, so there is nothing to"
+              "\n  compare like for like. The control needs the amplitudes "
+              "the\n  motion arms use.")
+        return 0
+
+    print("\n  Motion's own contribution, at each amplitude all three arms"
+          "\n  reach with every detector still working. 'motion' is the gap"
+          "\n  the arm opens between the detectors, 'resample' the gap the"
+          "\n  control opens at the same amplitude, and 'excess' the "
+          "difference:")
+    print(f"  {'px':>6}{'arm':>9}{'motion':>9}{'resample':>10}{'excess':>9}"
+          f"{'noise':>8}{'paired':>8}")
+    decided = {}
+    any_paired = False
+    for amplitude, entries in rows:
+        for name in MOTION_COMPONENTS:
+            gap, control_gap, excess, noise = excess_over_control(
+                entries[name], entries["control"])
+            # Within a seed both arms had the same shift direction, so the
+            # paired estimate carries none of the variance that direction
+            # causes. Where it is available it is the one to read.
+            per_seed = paired_excess(entries[name], entries["control"])
+            if per_seed is not None:
+                any_paired = True
+                excess = float(per_seed.mean())
+                noise = float(per_seed.max() - per_seed.min())
+            settled = abs(excess) > noise
+            if settled:
+                decided.setdefault(amplitude, {})[name] = excess
+            print(f"  {amplitude:>6g}{name:>9}{gap:>+9.1%}"
+                  f"{control_gap:>+10.1%}{excess:>+9.1%}{noise:>8.1%}"
+                  f"{'yes' if per_seed is not None else 'no':>8}"
+                  + ("" if settled else "   <- inside the noise"))
+    if any_paired:
+        print("  (paired rows subtract the control within each seed, so the")
+        print("   shift direction cancels instead of counting as noise;")
+        print("   'noise' is then the spread of the paired difference)")
     else:
-        name = control["component"]
-        ceiling = OFFSET_CONTROLS.get(name)
-        control_gap = control["gap"]
-        print(f"\n  Resampling control ({name}), read at "
-              f"{control['max_amplitude']:g} px: the temporal detector"
-              f"\n  keeps {control['correlation_kept']:.1%} and the "
-              f"morphological one {control['cellpose_kept']:.1%}, with no "
-              f"motion left in"
-              f"\n  the stack. The gap between them, {control_gap:+.1%}, is "
-              f"what two resamplings"
-              f"\n  alone are worth, and a motion arm has to beat it.")
-        if ceiling is not None:
-            print(f"\n  Read at {control['max_amplitude']:g} px and no "
-                  f"higher: this control offsets the whole field,"
-                  f"\n  and past the {ceiling:g} px matching radius it "
-                  f"reports the radius rather than"
-                  f"\n  the blur. The roundtrip arm carries no such ceiling.")
+        print("  (noise is both arms' seed spreads added, which charges the")
+        print("   shared shift direction twice. Log motion_seed to pair them)")
 
-    if not all(any(e["component"] == c for e in summaries)
-               for c in MOTION_COMPONENTS):
-        return 0
-    jitter = next(e for e in summaries if e["component"] == "jitter")
-    drift = next(e for e in summaries if e["component"] == "drift")
-
-    amplitude, jitter_kept, drift_kept = matched_comparison(jitter, drift)
-    if amplitude is None:
-        print("\n  The two sweeps share no amplitude at which both detectors"
-              "\n  still work, so they cannot be compared like for like.")
+    settled = [(amplitude, gaps) for amplitude, gaps in sorted(decided.items())
+               if set(gaps) == set(MOTION_COMPONENTS)]
+    if not settled:
+        print("\n  No amplitude settles both components at once, so the"
+              "\n  decomposition is not tested either way by this sweep.")
+        partial = {name: amplitude for amplitude, gaps in sorted(decided.items())
+                   for name in gaps}
+        for name, amplitude in partial.items():
+            direction = ("temporal" if decided[amplitude][name] > 0
+                         else "morphological")
+            print(f"  {name} alone separates them at {amplitude:g} px, "
+                  f"against the\n  {direction} detector. One component is "
+                  f"not the interaction.")
         return 0
 
-    print(f"\n  Compared at {amplitude:g} px, the largest amplitude both "
-          f"sweeps reach\n  with every detector still working:")
-    print(f"  {'':<10}{'correlation':>14}{'cellpose':>12}{'gap':>9}"
-          f"{'seeds':>8}{'control':>9}{'needs':>8}")
-    gaps = {}
-    for name, entry in (("jitter", jitter_kept), ("drift", drift_kept)):
-        gap, tolerance, spread = gap_with_tolerance(entry, control_gap)
-        gaps[name] = (gap, tolerance)
-        marker = "" if abs(gap) > tolerance else "   <- inside it"
-        print(f"  {name:<10}{entry['kept']['correlation']:>13.1%}"
-              f"{entry['kept']['cellpose']:>12.1%}{gap:>+9.1%}"
-              f"{spread:>8.1%}{abs(control_gap):>9.1%}{tolerance:>8.1%}"
-              f"{marker}")
-    print("  (a gap counts only if it beats the seed spread and the gap")
-    print("   resampling alone opens, added together)")
+    # The lowest such amplitude, not the highest. Motion correction still
+    # holds there and the control's own damage is smallest, so it is the
+    # point where the arms differ by motion rather than by how badly
+    # everything has broken.
+    amplitude, gaps = settled[0]
+    print(f"\n  Read at {amplitude:g} px, the lowest amplitude that settles "
+          f"both:\n  correction still holds there and the control's own "
+          f"damage is\n  smallest, so the arms differ by motion rather than "
+          f"by breakdown.")
+    if len(settled) > 1:
+        others = ", ".join(f"{a:g}" for a, _ in settled[1:])
+        print(f"  Also settled at {others} px; the verdict below is checked "
+              f"against\n  those before being reported.")
 
-    # A gap inside the seed spread is not a direction, so it is not allowed
-    # to decide the verdict.
-    decided = {name: gap for name, (gap, tolerance) in gaps.items()
-               if abs(gap) > tolerance}
-    if len(decided) < 2:
-        undecided = sorted(set(gaps) - set(decided))
-        print(f"\n  {' and '.join(undecided)} separates the two detectors by "
-              f"less than the spread\n  between its own seeds plus the gap "
-              f"resampling alone opens, so it\n  supports no direction at "
-              f"all.")
-        if decided:
-            name, gap = next(iter(decided.items()))
-            loser = "temporal" if gap > 0 else "morphological"
-            print(f"  Only {name} does, and it costs the {loser} detector "
-                  f"more.\n  That is a weaker claim than the decomposition "
-                  f"and should be\n  reported as the one component that "
-                  f"separates them.")
-        return 0
-
-    jitter = dict(jitter, gap=gaps["jitter"][0])
-    drift = dict(drift, gap=gaps["drift"][0])
+    verdicts = {a: verdict_for(g) for a, g in settled}
     print()
-    if jitter["gap"] > 0 and drift["gap"] < 0:
-        print("  The decomposition holds: jitter hurts the temporal detector")
-        print("  more and drift hurts the morphological one more. The two")
-        print("  components damage different evidence sources, which is the")
-        print("  interaction the hypothesis predicted.")
-    elif jitter["gap"] > 0 and drift["gap"] > 0:
-        print("  Only the weaker claim holds: the temporal detector loses")
-        print("  more under both components, so motion hurts it more without")
-        print("  the two kinds separating. Report it as that, not as the")
-        print("  decomposition.")
-    elif jitter["gap"] < 0 and drift["gap"] < 0:
-        print("  The morphological detector loses more under both, which is")
-        print("  the opposite of the prediction. Check motion_recovery "
-              "first:\n  if correction broke down, both detectors are reading "
-              "a different\n  recording rather than a noisier one.")
-    else:
-        print("  The interaction runs the wrong way round: drift costs the")
-        print("  temporal detector more and jitter costs the morphological")
-        print("  one more. That refutes the stated mechanism and needs an")
-        print("  explanation before it is reported either way.")
+    for line in VERDICTS[verdicts[amplitude]]:
+        print(f"  {line}")
+    report_sides(dict(rows)[amplitude], amplitude)
+    disagreeing = {a: v for a, v in verdicts.items() if v != verdicts[amplitude]}
+    if disagreeing:
+        print("\n  But it does not hold at every amplitude that settles:")
+        for other, name in sorted(disagreeing.items()):
+            print(f"    {other:g} px gives instead: {VERDICTS[name][0]}")
+        print("  An answer that changes with amplitude is a finding about"
+              "\n  amplitude, and has to be reported as one rather than as"
+              "\n  the decomposition holding or failing.")
 
     worst = min((e["correlation_kept"], e["cellpose_kept"])
                 for e in summaries)
