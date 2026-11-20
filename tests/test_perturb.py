@@ -251,13 +251,24 @@ class TestRoundtripControl:
         drift = synthetic_shifts(500, drift_px=8.0, kind="drift", seed=1)
         np.testing.assert_allclose(ramp, drift)
 
-    def test_jitter_is_not_injected(self):
-        """It is the drift arm's control, so a jitter request must not leak
-        into it and make it a motion arm by accident."""
-        shifts = synthetic_shifts(200, jitter_px=4.0, drift_px=8.0,
-                                  kind="roundtrip", seed=0)
-        steps = np.linalg.norm(np.diff(shifts, axis=0), axis=1)
-        assert np.allclose(steps, steps[0], atol=1e-9)
+    def test_it_round_trips_jitter_too(self):
+        """Each motion arm needs a control built from its OWN displacement.
+        Jitter draws independent per-frame offsets and drift a ramp along one
+        direction; at the same seed the two are uncorrelated, so a drift
+        round trip prices nothing about the jitter arm."""
+        ramp = synthetic_shifts(500, jitter_px=8.0, kind="roundtrip", seed=1)
+        jitter = synthetic_shifts(500, jitter_px=8.0, kind="jitter", seed=1)
+        np.testing.assert_allclose(ramp, jitter)
+
+    def test_the_two_arms_controls_are_not_interchangeable(self):
+        """Measured at |r| < 0.02. Pairing an arm against the wrong control
+        cancels nothing while still shrinking a three-seed range by chance,
+        which is how an 8 px jitter row came to look settled."""
+        jitter = synthetic_shifts(2000, jitter_px=8.0, kind="jitter", seed=0)
+        drift_control = synthetic_shifts(2000, drift_px=8.0,
+                                         kind="roundtrip", seed=0)
+        correlation = np.corrcoef(jitter.ravel(), drift_control.ravel())[0, 1]
+        assert abs(correlation) < 0.05
 
     def test_the_field_comes_back_to_where_it_started(self):
         """On the original coordinates, so the ground truth still describes

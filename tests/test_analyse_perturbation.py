@@ -13,7 +13,8 @@ import pytest
 
 from scripts.analyse_perturbation import (COMPONENTS, CONTROLS,
                                           MOTION_COMPONENTS, OFFSET_CONTROLS,
-                                          VERDICTS, amplitude_of, comparable,
+                                          MATCHED_CONTROL, VERDICTS,
+                                          amplitude_of, comparable,
                                           excess_over_control, load_sweep,
                                           paired_excess, report_component,
                                           seeds_at, summarise, verdict_for)
@@ -149,9 +150,19 @@ class TestInterpolationControl:
     def test_roundtrip_is_preferred_over_constant(self):
         """The constant arm can only be read below the matching radius, so
         where both exist the one without a ceiling has to win."""
-        assert CONTROLS[0] == "roundtrip"
-        assert "roundtrip" not in OFFSET_CONTROLS
+        assert CONTROLS[0].startswith("roundtrip")
+        assert CONTROLS[-1] == "constant"
+        assert not any(name.startswith("roundtrip")
+                       for name in OFFSET_CONTROLS)
         assert "constant" in OFFSET_CONTROLS
+
+    def test_each_arm_has_its_own_matched_control(self):
+        """Jitter and drift displacements are uncorrelated, so one control
+        cannot be paired against both."""
+        assert set(MATCHED_CONTROL) == set(MOTION_COMPONENTS)
+        assert len(set(MATCHED_CONTROL.values())) == len(MOTION_COMPONENTS)
+        for name in MATCHED_CONTROL.values():
+            assert name in COMPONENTS
 
     def test_constant_runs_are_not_silently_discarded(self):
         """They carry an unfamiliar motion_kind; the earlier version
@@ -327,30 +338,48 @@ class TestComparable:
                         "spread": {"correlation": 0.0, "cellpose": 0.0}}
             for amplitude, correlation, cellpose in profile}}
 
-    def test_only_amplitudes_all_three_arms_reach(self):
-        jitter = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9), (16.0, 0.9, 0.9)])
-        drift = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9)])
-        control = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9), (16.0, 0.9, 0.9)])
-        assert [a for a, _ in comparable(jitter, drift, control)] == [4.0, 8.0]
+    def amplitudes(self, arms, controls):
+        return [amplitude for amplitude, _ in comparable(arms, controls)]
+
+    def test_only_amplitudes_every_arm_and_control_reach(self):
+        arms = {"jitter": self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9),
+                                    (16.0, 0.9, 0.9)]),
+                "drift": self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9)])}
+        control = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9),
+                            (16.0, 0.9, 0.9)])
+        controls = {"jitter": control, "drift": control}
+        assert self.amplitudes(arms, controls) == [4.0, 8.0]
 
     def test_a_destroyed_detector_drops_the_amplitude(self):
         """A ratio of two near-zero scores carries no information. Drift's
         correlation arm reaches 0.5% of baseline at 16 px."""
-        jitter = self.arm([(8.0, 0.90, 0.89), (16.0, 0.23, 0.15)])
-        drift = self.arm([(8.0, 0.35, 0.75), (16.0, 0.005, 0.57)])
+        arms = {"jitter": self.arm([(8.0, 0.90, 0.89), (16.0, 0.23, 0.15)]),
+                "drift": self.arm([(8.0, 0.35, 0.75), (16.0, 0.005, 0.57)])}
         control = self.arm([(8.0, 0.88, 1.01), (16.0, 0.70, 1.02)])
-        assert [a for a, _ in comparable(jitter, drift, control)] == [8.0]
+        controls = {"jitter": control, "drift": control}
+        assert self.amplitudes(arms, controls) == [8.0]
+
+    def test_one_arms_control_missing_an_amplitude_drops_it_for_all(self):
+        """The verdict needs both arms at one amplitude, so an amplitude only
+        one of them can be priced at is not comparable."""
+        arm = self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9)])
+        arms = {"jitter": arm, "drift": arm}
+        controls = {"jitter": self.arm([(4.0, 0.9, 0.9)]),
+                    "drift": self.arm([(4.0, 0.9, 0.9), (8.0, 0.9, 0.9)])}
+        assert self.amplitudes(arms, controls) == [4.0]
 
     def test_a_control_missing_the_motion_amplitudes_compares_nothing(self):
-        jitter = self.arm([(8.0, 0.9, 0.9)])
-        drift = self.arm([(8.0, 0.9, 0.9)])
-        control = self.arm([(2.5, 0.9, 0.9)])
-        assert comparable(jitter, drift, control) == []
-
-    def test_each_row_carries_all_three_arms(self):
         arm = self.arm([(8.0, 0.9, 0.9)])
-        rows = comparable(arm, arm, arm)
-        assert set(rows[0][1]) == {"jitter", "drift", "control"}
+        control = self.arm([(2.5, 0.9, 0.9)])
+        assert comparable({"jitter": arm, "drift": arm},
+                          {"jitter": control, "drift": control}) == []
+
+    def test_each_row_carries_every_arm_with_its_own_control(self):
+        arm = self.arm([(8.0, 0.9, 0.9)])
+        rows = comparable({"jitter": arm, "drift": arm},
+                          {"jitter": arm, "drift": arm})
+        assert set(rows[0][1]) == {"jitter", "drift",
+                                   "control:jitter", "control:drift"}
 
 
 class TestVerdictFor:

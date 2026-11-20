@@ -4,7 +4,7 @@
 #SBATCH --partition=work
 #SBATCH --time=03:00:00
 #SBATCH --export=NONE
-#SBATCH --array=0-62
+#SBATCH --array=0-71
 #SBATCH --output=logs/%x-%A_%a.out
 #
 # H2b: does motion degrade temporal evidence faster than morphological
@@ -65,19 +65,30 @@
 # Only the two levels below the radius were usable, and the 8.5 px point was
 # briefly read as evidence against the jitter arm.
 #
-# `roundtrip` has no such ceiling. It applies the drift arm's own ramp
+# `roundtrip` has no such ceiling. It applies an arm's own displacement
 # forwards and then backwards: the same two resamplings with the same
 # subpixel phases, no motion left, and the frames back on the original
-# coordinates, so the ground truth still describes them at any amplitude. Its
-# levels match the drift amplitudes that matter -- 4 px, where Cellpose
-# unexpectedly improves, and 8 px, where the finding lives, with 16 px to
-# bound the two.
+# coordinates, so the ground truth still describes them at any amplitude.
+#
+# ONE PER MOTION ARM, not one shared. Jitter draws independent per-frame
+# offsets and drift a ramp along one direction, and at the same seed the two
+# are uncorrelated (|r| < 0.02 measured), so a drift round trip prices
+# nothing about the jitter arm. It also matters for the error bars: the same
+# seed gives an arm and a round trip of its own displacement the identical
+# shifts, so subtracting within a seed cancels the draw -- the dominant
+# nuisance here, since how much damage a given sequence does varies far
+# more between draws than between conditions. Pairing against the wrong
+# control cancels nothing and still shrinks a three-seed range by chance,
+# which made an 8 px jitter row look settled at a tenth of its real noise.
+#
+# Levels match the amplitudes that matter: 4 px, where Cellpose unexpectedly
+# improves, and 8 px, where the drift finding lives, with 16 px to bound both.
 #
 # 3 zero + 2 components x 7 amplitudes x 3 seeds + 3 constant x 3 seeds
-# + 3 roundtrip x 3 seeds = 63 tasks, indices 0-62. The first 54 are the
-# ones already run, so the new arm is indices 54-62:
+# + 2 round trips x 3 amplitudes x 3 seeds = 72 tasks, indices 0-71. The
+# first 63 are already run, so the jitter round trip is indices 63-71:
 #
-#   sbatch.tinygpu --array=54-62 jobs/run_motion.sh
+#   sbatch.tinygpu --array=63-71 jobs/run_motion.sh
 #
 # No --mem: TinyGPU allocates RAM per GPU and rejects the flag.
 #
@@ -99,7 +110,7 @@ DRIFT_LEVELS=(1.0 2.0 4.0 8.0 16.0 32.0 64.0)
 # Fractional on purpose; see above. Only the first two are readable: the
 # third exceeds the centroid matching radius.
 CONSTANT_LEVELS=(0.5 2.5 8.5)
-# The amplitudes of the drift arm this control prices.
+# The amplitudes each round trip prices, shared by both.
 ROUNDTRIP_LEVELS=(4.0 8.0 16.0)
 SEEDS=(0 1 2)
 
@@ -127,11 +138,17 @@ for LEVEL in "${CONSTANT_LEVELS[@]}"; do
         PLAN+=("constant:0.0:${LEVEL}:${SEED_VALUE}")
     done
 done
-# The control with no ceiling. It takes the drift field too, since the ramp
-# it applies forwards and backwards is the drift arm's own.
+# The controls with no ceiling, one per motion arm. Each takes the field of
+# the arm it prices, because the displacement it applies forwards and
+# backwards has to be that arm's own.
 for LEVEL in "${ROUNDTRIP_LEVELS[@]}"; do
     for SEED_VALUE in "${SEEDS[@]}"; do
         PLAN+=("roundtrip:0.0:${LEVEL}:${SEED_VALUE}")
+    done
+done
+for LEVEL in "${ROUNDTRIP_LEVELS[@]}"; do
+    for SEED_VALUE in "${SEEDS[@]}"; do
+        PLAN+=("roundtrip:${LEVEL}:0.0:${SEED_VALUE}")
     done
 done
 

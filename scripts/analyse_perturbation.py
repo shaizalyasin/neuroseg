@@ -61,9 +61,18 @@ METHODS = ("correlation", "cellpose")
 # failure is in the matching step downstream of both. Its logged
 # motion_recovery is an artifact of the same mechanism -- the residual is
 # measured against the displaced mean as well -- and is not reported here.
-COMPONENTS = ("jitter", "drift", "constant", "roundtrip")
-# In preference order: the first one actually present is used.
-CONTROLS = ("roundtrip", "constant")
+COMPONENTS = ("jitter", "drift", "constant",
+              "roundtrip_jitter", "roundtrip_drift")
+# In preference order: the first one actually present is used for the summary
+# of what resampling costs.
+CONTROLS = ("roundtrip_drift", "roundtrip_jitter", "constant")
+# The control built from the SAME displacement sequence as each arm, which is
+# the only one that can be subtracted seed by seed. Jitter draws independent
+# per-frame offsets and drift a ramp along one direction; the two are
+# uncorrelated (measured at |r| < 0.02), so a drift round trip prices nothing
+# about the jitter arm and pairing against it would cancel nothing while
+# reporting a three-seed coincidence as a shrunken error bar.
+MATCHED_CONTROL = {"jitter": "roundtrip_jitter", "drift": "roundtrip_drift"}
 # A control whose displacement is a fixed offset from the ground truth can
 # only be read below this.
 OFFSET_CONTROLS = {"constant": CENTROID_THRESHOLD_PX}
@@ -101,12 +110,23 @@ def amplitude_of(record):
     if (record.get("perturbation") or "none") == "none":
         return None, 0.0
     kind = (record.get("motion_kind") or "").strip()
+    if kind == "roundtrip":
+        # The control round trips whatever displacement it was given, so
+        # which field is set says which arm it prices.
+        for component, column in (("roundtrip_jitter", "motion_jitter_px"),
+                                  ("roundtrip_drift", "motion_drift_px")):
+            try:
+                value = float(record.get(column) or 0.0)
+            except (TypeError, ValueError):
+                return None, float("nan")
+            if value > 0:
+                return component, value
+        return None, float("nan")
     # 'constant' displaces by the drift field, since that is the offset
     # main.py hands it.
     for component, column in (("jitter", "motion_jitter_px"),
                               ("drift", "motion_drift_px"),
-                              ("constant", "motion_drift_px"),
-                              ("roundtrip", "motion_drift_px")):
+                              ("constant", "motion_drift_px")):
         if kind == component:
             try:
                 return component, float(record.get(column) or 0.0)
@@ -363,17 +383,23 @@ def excess_over_control(entry, control):
 def paired_excess(entry, control):
     """The same excess, formed seed by seed before averaging.
 
-    The seed sets the shift direction, and the direction decides how much
-    content a shift pushes off the frame edge -- which, with edge
-    replication, is most of what the control costs. So the direction is a
-    nuisance the arms share rather than a source of real uncertainty, and
-    unpaired spreads charge it twice: at 8 px the control's own correlation
-    range is a third of its score, larger than the effect being tested.
+    The seed fixes the whole displacement sequence, and how much damage a
+    given sequence does varies a lot between draws -- at 8 px the drift
+    control's own correlation range is a third of its score, larger than the
+    effect being tested. For an arm whose control round trips that same
+    sequence, that variation is a nuisance the two share rather than real
+    uncertainty, so subtracting within a seed cancels it exactly, whatever
+    the mechanism behind it.
 
-    Because `synthetic_shifts` draws the direction first, the same seed gives
-    every arm the identical displacement sequence, so subtracting within a
-    seed cancels it exactly. Returns the per-seed excesses, or None when the
-    two arms do not share at least two seeds and there is nothing to pair.
+    ONLY for a matched control. `MATCHED_CONTROL` says which that is, and
+    nothing here can check it, so the caller must not pass an unmatched one.
+    Jitter and a drift round trip at the same seed are uncorrelated, and
+    pairing them cancels nothing while still shrinking a three-seed range by
+    chance -- which is how an 8 px jitter row came to be reported as settled
+    with a tenth of its real noise.
+
+    Returns the per-seed excesses, or None when the two arms do not share at
+    least two seeds and there is nothing to pair.
     """
     shared = sorted(set(entry.get("by_seed", {}))
                     & set(control.get("by_seed", {})))
@@ -426,19 +452,21 @@ def report_sides(entries, amplitude):
     "correcting motion improves morphological evidence" predict the same gap
     and are not the same claim, so the two sides are reported apart.
     """
-    control = entries["control"]
     print(f"\n  Each detector's own change at {amplitude:g} px, beyond "
           f"resampling:")
     print(f"  {'arm':>9}{'correlation':>14}{'cellpose':>11}")
+    moved_by_arm = {}
     for name in MOTION_COMPONENTS:
-        moved = {method: (entries[name]["kept"][method]
-                          - control["kept"][method]) for method in METHODS}
-        print(f"  {name:>9}{moved['correlation']:>+14.1%}"
-              f"{moved['cellpose']:>+11.1%}")
+        control = entries[f"control:{name}"]
+        moved_by_arm[name] = {
+            method: (entries[name]["kept"][method] - control["kept"][method])
+            for method in METHODS}
+        print(f"  {name:>9}{moved_by_arm[name]['correlation']:>+14.1%}"
+              f"{moved_by_arm[name]['cellpose']:>+11.1%}")
 
     averaged = {method: float(np.mean(
-        [entries[name]["kept"][method] - control["kept"][method]
-         for name in MOTION_COMPONENTS])) for method in METHODS}
+        [moved_by_arm[name][method] for name in MOTION_COMPONENTS]))
+        for method in METHODS}
     if averaged["cellpose"] > 0 and averaged["correlation"] < 0:
         share = averaged["cellpose"] / (averaged["cellpose"]
                                         - averaged["correlation"])
@@ -466,22 +494,27 @@ def verdict_for(gaps):
     return "reversed"
 
 
-def comparable(jitter, drift, control, destroyed=0.10):
-    """Amplitudes all three arms reach with every detector still working.
+def comparable(arms, controls, destroyed=0.10):
+    """Amplitudes every arm and its control reach with the detectors working.
 
     Every amplitude, not one. The control's cost turned out to depend on
     amplitude, and so does whether motion correction is still holding, so a
     single chosen point hides the thing most worth knowing. A ratio of two
     near-zero scores carries no information, so an amplitude where any arm
     has fallen below `destroyed` is left out rather than compared.
+
+    `arms` and `controls` are keyed alike, so each arm is weighed against its
+    own control rather than against a shared one.
     """
-    shared = sorted(set(jitter["profile"]) & set(drift["profile"])
-                    & set(control["profile"]))
+    profiles = ([set(arm["profile"]) for arm in arms.values()]
+                + [set(control["profile"]) for control in controls.values()])
+    shared = sorted(set.intersection(*profiles)) if profiles else []
     rows = []
     for amplitude in shared:
-        entries = {"jitter": jitter["profile"][amplitude],
-                   "drift": drift["profile"][amplitude],
-                   "control": control["profile"][amplitude]}
+        entries = {name: arm["profile"][amplitude]
+                   for name, arm in arms.items()}
+        entries.update({f"control:{name}": control["profile"][amplitude]
+                        for name, control in controls.items()})
         values = [entry["kept"][method] for entry in entries.values()
                   for method in METHODS]
         if all(np.isfinite(v) and v > destroyed for v in values):
@@ -600,31 +633,50 @@ def main():
           "them)")
 
     by_name = {e["component"]: e for e in summaries}
-    control = next((by_name[name] for name in CONTROLS if name in by_name),
-                   None)
-    if control is None:
+    present = [name for name in CONTROLS if name in by_name]
+    if not present:
         print("\n  No resampling control was run, so a drop here cannot be "
               "told apart\n  from the cost of resampling the frames twice. "
               "Add the roundtrip arm.")
         return 0
-    report_control(control, parts.get(control['component']))
+    for name in present:
+        report_control(by_name[name], parts.get(name))
 
     if not set(MOTION_COMPONENTS) <= set(by_name):
         return 0
-    jitter, drift = by_name["jitter"], by_name["drift"]
+    arms = {name: by_name[name] for name in MOTION_COMPONENTS}
 
-    rows = comparable(jitter, drift, control)
+    # Each arm against a round trip of its OWN displacement where that was
+    # run, and against the best available control otherwise -- unpaired,
+    # because an unmatched control shares no draw to cancel.
+    fallback = by_name[present[0]]
+    controls, matched = {}, {}
+    for name in MOTION_COMPONENTS:
+        own = MATCHED_CONTROL.get(name)
+        matched[name] = own in by_name
+        controls[name] = by_name[own] if matched[name] else fallback
+    if not all(matched.values()):
+        unmatched = sorted(n for n in MOTION_COMPONENTS if not matched[n])
+        print(f"\n  No matched control for {', '.join(unmatched)}: the "
+              f"roundtrip arm was not run\n  with that displacement, so its "
+              f"rows below are priced against\n  {fallback['component']} and "
+              f"cannot be paired. Run it to pair them:")
+        for name in unmatched:
+            field = "jitter" if name == "jitter" else "drift"
+            print(f"    --motion-kind roundtrip --motion-{field} <px>")
+
+    rows = comparable(arms, controls)
     if not rows:
-        print("\n  No amplitude is shared by both components and the control"
-              "\n  with every detector still working, so there is nothing to"
-              "\n  compare like for like. The control needs the amplitudes "
-              "the\n  motion arms use.")
+        print("\n  No amplitude is shared by both components and their "
+              "controls\n  with every detector still working, so there is "
+              "nothing to\n  compare like for like. The controls need the "
+              "amplitudes the\n  motion arms use.")
         return 0
 
-    print("\n  Motion's own contribution, at each amplitude all three arms"
-          "\n  reach with every detector still working. 'motion' is the gap"
-          "\n  the arm opens between the detectors, 'resample' the gap the"
-          "\n  control opens at the same amplitude, and 'excess' the "
+    print("\n  Motion's own contribution, at each amplitude an arm and its"
+          "\n  control both reach with every detector still working. 'motion'"
+          "\n  is the gap the arm opens between the detectors, 'resample' the"
+          "\n  gap its control opens at the same amplitude, and 'excess' the "
           "difference:")
     print(f"  {'px':>6}{'arm':>9}{'motion':>9}{'resample':>10}{'excess':>9}"
           f"{'noise':>8}{'paired':>8}")
@@ -632,12 +684,14 @@ def main():
     any_paired = False
     for amplitude, entries in rows:
         for name in MOTION_COMPONENTS:
+            control = entries[f"control:{name}"]
             gap, control_gap, excess, noise = excess_over_control(
-                entries[name], entries["control"])
-            # Within a seed both arms had the same shift direction, so the
-            # paired estimate carries none of the variance that direction
-            # causes. Where it is available it is the one to read.
-            per_seed = paired_excess(entries[name], entries["control"])
+                entries[name], control)
+            # Only against a control built from the same displacement.
+            # Within a seed the two then shared the whole draw, so
+            # subtracting cancels it instead of counting it as noise.
+            per_seed = (paired_excess(entries[name], control)
+                        if matched[name] else None)
             if per_seed is not None:
                 any_paired = True
                 excess = float(per_seed.mean())
@@ -650,9 +704,10 @@ def main():
                   f"{'yes' if per_seed is not None else 'no':>8}"
                   + ("" if settled else "   <- inside the noise"))
     if any_paired:
-        print("  (paired rows subtract the control within each seed, so the")
-        print("   shift direction cancels instead of counting as noise;")
-        print("   'noise' is then the spread of the paired difference)")
+        print("  (paired rows subtract a round trip of the arm's own")
+        print("   displacement within each seed, so the draw cancels instead")
+        print("   of counting as noise; 'noise' is then the spread of the")
+        print("   paired difference. Unpaired rows add both spreads)")
     else:
         print("  (noise is both arms' seed spreads added, which charges the")
         print("   shared shift direction twice. Log motion_seed to pair them)")

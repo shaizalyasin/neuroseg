@@ -129,7 +129,7 @@ def synthetic_shifts(n_frames: int, jitter_px: float = 0.0,
 
     shifts = np.zeros((n_frames, 2), dtype=np.float64)
 
-    if kind in ("jitter", "both") and jitter_px > 0:
+    if kind in ("jitter", "both", "roundtrip") and jitter_px > 0:
         offsets = rng.normal(size=(n_frames, 2))
         # A single frame has no step to measure, so jitter is undefined for it
         # and the component stays zero rather than being scaled by nothing.
@@ -191,11 +191,16 @@ def apply_roundtrip(stack: np.ndarray, shifts: np.ndarray,
     This is the control the `constant` kind cannot be above the centroid
     matching radius. A real motion arm resamples each frame twice -- once
     injecting, once correcting -- and that alone costs the detectors
-    something. Measuring the cost needs a stack that has been through the
-    same two resamplings with the same subpixel phases but has no motion
-    left in it, and that is what applying `shifts` and then `-shifts` gives:
-    the frames return to the original coordinates, so the ground truth still
-    describes them, at any amplitude.
+    something: on 02.00 at 16 px it costs the correlation map 30% of its
+    recall while leaving Cellpose untouched. Measuring that needs a stack
+    put through the same two resamplings with the same subpixel phases but
+    with no motion left in it, and that is what applying `shifts` and then
+    `-shifts` gives: the frames return to the original coordinates, so the
+    ground truth still describes them, at any amplitude.
+
+    Pass it the displacement of the arm it is pricing. Jitter and drift are
+    uncorrelated at the same seed, so a drift round trip is not a control
+    for the jitter arm.
     """
     moved = apply_shifts(stack, shifts, in_place=in_place)
     return apply_shifts(moved, -shifts, in_place=in_place)

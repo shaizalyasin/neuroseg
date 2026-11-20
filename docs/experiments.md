@@ -180,13 +180,27 @@ so it reads near zero and the recovery figure approaches 100% for an offset
 that was not corrected at all. It is suppressed in the analysis rather than
 reported.
 
-**`roundtrip`** has no such ceiling. It applies the drift arm's own ramp
+**`roundtrip`** has no such ceiling. It applies an arm's own displacement
 forwards and then backwards: the same two resamplings with the same subpixel
 phases, no motion left in the stack, and the frames back on the original
-coordinates, so the ground truth still describes them at any amplitude. Its
-levels match the drift amplitudes that matter. Nothing is left for correction
-to remove, so its recovery is undefined rather than zero -- a zero would read
-as correction having failed.
+coordinates, so the ground truth still describes them at any amplitude.
+Nothing is left for correction to remove, so its recovery is undefined rather
+than zero -- a zero would read as correction having failed.
+
+There is **one round trip per motion arm**, not one shared. Jitter draws
+independent per-frame offsets and drift a ramp along one direction; at the
+same seed the two are uncorrelated, measured at |r| < 0.02, so a drift round
+trip prices nothing about the jitter arm. `motion_kind` is `roundtrip` for
+both and which amplitude field is set says which arm it prices, which is how
+`analyse_perturbation.py` tells them apart.
+
+What it found is the largest single effect in the sweep. On 02.00, two
+resamplings with no motion left cost the correlation map 12% of its score at
+8 px and 30% at 16 px, while Cellpose does not move. Precision *rises* over
+that range (0.70 to 0.81) while recall falls (0.67 to 0.44), so it is not
+inventing regions: resampling blurs the per-pixel time series until real
+neurons stop correlating. Any reading of a motion arm that does not subtract
+this is reporting the measurement.
 
 ### Reading a motion arm against the control
 
@@ -199,16 +213,21 @@ the same amplitude as the arm it is pricing. Taking it from the far end of
 its own sweep charged an 8 px comparison with 16 px of resampling, which
 turned a settled result into an undecided one.
 
-**The seed is a pairing key, not only a replicate.** `synthetic_shifts` draws
-the shift direction first, so one seed gives every arm the identical
-displacement sequence -- `drift` seed 1 and `roundtrip` seed 1 are the same
-shifts. The direction decides how much content a shift pushes off the frame
-edge, and with edge replication that is most of what the control costs, so it
-is a nuisance the arms share rather than real uncertainty. Unpaired spreads
-charge it twice: at 8 px the control's own correlation range is a third of
-its score, larger than the effect being tested. Subtracting within a seed
-cancels it exactly, and `motion_seed` is logged on every row so no rerun is
-needed for it.
+**The seed is a pairing key, not only a replicate** -- but only against a
+matched control. The same seed gives an arm and a round trip of *its own*
+displacement the identical shifts, and how much damage a given sequence does
+varies far more between draws than between conditions: at 8 px the drift
+control's own correlation range is a third of its score, larger than the
+effect being tested. So that variation is a nuisance the two share rather
+than real uncertainty, and subtracting within a seed cancels it exactly.
+`motion_seed` is logged on every row, so pairing needs no rerun.
+
+Pairing against an *unmatched* control cancels nothing, and still shrinks a
+three-seed range by chance. Doing it to the jitter arm against the drift
+round trip reported an 8 px row as settled at a tenth of its real noise, with
+the sign opposite to the same arm at 4 px. `MATCHED_CONTROL` in the script is
+what prevents it; an arm with no matched control is priced against the best
+available one and left unpaired, and the output says so.
 
 **A gap does not say which detector moved.** At 4 px on 02.00 most of the gap
 is the morphological detector *improving*: injecting motion and correcting it
