@@ -13,8 +13,9 @@ import numpy as np
 import pytest
 import tifffile
 
-from scripts.denoise import (as_input_dtype, find_denoised, newest_directory,
-                             write_input, write_stack)
+from scripts.denoise import (as_input_dtype, existing_input, find_denoised,
+                             model_folder, newest_directory, write_input,
+                             write_stack)
 
 
 class TestAsInputDtype:
@@ -150,3 +151,84 @@ class TestFindDenoised:
     def test_other_tiffs_are_not_mistaken_for_output(self, tmp_path):
         (tmp_path / "movie.tif").write_bytes(b"x")
         assert find_denoised(tmp_path) is None
+
+
+class TestExistingInput:
+    """Only consulted when training is skipped after a crash, where the input
+    copy on disk was written by the run that trained the model. Reusing the
+    wrong one would denoise a different recording than the model was trained
+    on, with nothing failing."""
+
+    @staticmethod
+    def copy(directory, shape):
+        write_input(np.zeros(shape, dtype=np.float32), directory)
+
+    def test_a_matching_copy_is_reused(self, tmp_path):
+        self.copy(tmp_path / "input", (6, 8, 8))
+        assert existing_input(tmp_path / "input", (6, 8, 8)) is True
+
+    def test_a_missing_copy_is_not(self, tmp_path):
+        assert existing_input(tmp_path / "input", (6, 8, 8)) is False
+
+    def test_a_different_frame_count_is_refused(self, tmp_path):
+        self.copy(tmp_path / "input", (6, 8, 8))
+        assert existing_input(tmp_path / "input", (7, 8, 8)) is False
+
+    def test_a_different_field_is_refused(self, tmp_path):
+        self.copy(tmp_path / "input", (6, 8, 8))
+        assert existing_input(tmp_path / "input", (6, 8, 9)) is False
+
+    def test_an_unreadable_copy_is_rewritten_rather_than_trusted(self,
+                                                                tmp_path):
+        """A task killed mid-write leaves a truncated TIFF. Treating that as
+        absent costs one rewrite; treating it as present hands the library a
+        half-movie."""
+        directory = tmp_path / "input"
+        directory.mkdir()
+        (directory / "movie.tif").write_bytes(b"nowhere near a tiff")
+        assert existing_input(directory, (6, 8, 8)) is False
+
+
+class TestModelFolder:
+    """Training saves weights every epoch, so an interrupted run has a usable
+    model on disk. Naming it wrongly would either retrain for hours or run
+    inference with an untrained network."""
+
+    @staticmethod
+    def saved(pth_dir, name, epochs):
+        folder = pth_dir / name
+        folder.mkdir(parents=True)
+        for epoch in range(1, epochs + 1):
+            (folder / f"E_{epoch:02d}_Iter_6176.pth").write_bytes(b"weights")
+        return folder
+
+    def test_a_name_resolves_under_the_model_directory(self, tmp_path):
+        self.saved(tmp_path, "input_202611192241", 10)
+        folder, weights = model_folder("input_202611192241", tmp_path)
+        assert folder == tmp_path / "input_202611192241"
+        assert len(weights) == 10
+
+    def test_an_absolute_path_is_taken_as_given(self, tmp_path):
+        made = self.saved(tmp_path / "elsewhere", "run", 2)
+        folder, _ = model_folder(str(made), tmp_path)
+        assert folder == made
+
+    def test_the_last_epoch_sorts_last(self, tmp_path):
+        """The library runs the newest model, and this reports which one that
+        is. Zero-padded names sort correctly; unpadded ones would put epoch
+        10 before epoch 2 and the log would name the wrong weights."""
+        self.saved(tmp_path, "run", 10)
+        _, weights = model_folder("run", tmp_path)
+        assert weights[-1].name == "E_10_Iter_6176.pth"
+
+    def test_a_missing_folder_is_refused(self, tmp_path):
+        with pytest.raises(ValueError, match="No model folder"):
+            model_folder("never_trained", tmp_path)
+
+    def test_a_folder_with_no_weights_is_refused(self, tmp_path):
+        """Training that died inside its first epoch leaves the folder and no
+        .pth. Inference would then run an untrained network and produce a
+        movie that looks denoised."""
+        (tmp_path / "run").mkdir()
+        with pytest.raises(ValueError, match="no .pth"):
+            model_folder("run", tmp_path)

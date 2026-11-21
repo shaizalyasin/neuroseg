@@ -40,7 +40,23 @@
 # below refuses to start rather than dying mid-training with a full
 # filesystem.
 #
-# No --mem: TinyGPU allocates RAM per GPU and rejects the flag.
+# No --mem: TinyGPU allocates RAM per GPU and rejects the flag. One rtx2080ti
+# on tg06a comes with 23000M, and that is the real ceiling here -- the GPU
+# itself peaked at 4.9 GB of 11.
+#
+# THE 8000-FRAME RECORDINGS NEED TWO GPUS. Training is patch by patch and fits
+# anywhere, but inference allocates buffers the size of the whole movie, so
+# the cost is set by frame count: about 15 GiB at 3000 frames and about 39 at
+# 8000. 02.00 (index 14) and 02.01 (index 15) are the two at 8000 and they
+# exceed 23000M; everything else is 2250-3024 frames and fits. Asking for a
+# second GPU doubles the memory share, and the denoiser still uses one -- GPU
+# and ngpu below are both fixed at a single device, so the output is
+# unchanged:
+#
+#   sbatch.tinygpu --gres=gpu:2 --array=14,15 jobs/run_denoise.sh
+#
+# 02.00 learned this the hard way: trained for 7h28m, then was OOM-killed 37
+# seconds into inference at patch 57 of 8448.
 
 set -euo pipefail
 
@@ -64,10 +80,25 @@ SERIES="${SERIES_LIST[$INDEX]}"
 
 VENV="${DENOISE_VENV:-${WORK}/neuroseg/denoise-venv}"
 # Overridable so the first timing run can be cut down without editing the
-# script, which would change what the later tasks run.
+# script, which would change what the later tasks run. --export=NONE above
+# means a variable set at submission time does not reach the job, so these
+# take effect only via --export=ALL,DENOISE_EPOCHS=1, which also drags in
+# whatever the login shell had loaded. The model folder below takes a script
+# argument instead, for that reason.
 EPOCHS="${DENOISE_EPOCHS:-10}"
 PATCH="${DENOISE_PATCH:-150}"
 TRAIN_SIZE="${DENOISE_TRAIN_SIZE:-6000}"
+# A model folder under <output>/denoise/<series>/pth, to run inference only.
+# Training writes weights every epoch and inference is a separate stage, so a
+# task that trained and then died in inference needs nothing retrained.
+#
+# Given as this script's first argument rather than through the environment,
+# because --export=NONE above means a variable set at submission time does
+# not reach the job. It names one recording's model, so submit it with a
+# single-task array:
+#
+#   sbatch.tinygpu --gres=gpu:2 --array=14 jobs/run_denoise.sh <folder>
+MODEL="${1:-${DENOISE_MODEL:-}}"
 # Needs at least this much free before starting: the input copy, the nested
 # output tree and the denoised stack, for the longest recording.
 REQUIRED_GB="${DENOISE_REQUIRED_GB:-20}"
@@ -102,8 +133,12 @@ echo "job         : ${SLURM_ARRAY_JOB_ID:-none} task ${INDEX}"
 echo "series      : ${SERIES}"
 echo "interpreter : $(which python)"
 echo "patch       : ${PATCH}"
-echo "epochs      : ${EPOCHS}"
-echo "train size  : ${TRAIN_SIZE} patches per epoch"
+if [[ -n "${MODEL}" ]]; then
+    echo "model       : ${MODEL} (inference only, training skipped)"
+else
+    echo "epochs      : ${EPOCHS}"
+    echo "train size  : ${TRAIN_SIZE} patches per epoch"
+fi
 echo "commit      : $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "started     : $(date --iso-8601=seconds)"
 echo
@@ -130,11 +165,17 @@ echo
 python scripts/preflight.py --series "${SERIES}" --quick
 echo
 
+MODEL_ARGS=()
+if [[ -n "${MODEL}" ]]; then
+    MODEL_ARGS=(--model "${MODEL}")
+fi
+
 python -u scripts/denoise.py \
     --series "${SERIES}" \
     --patch "${PATCH}" \
     --epochs "${EPOCHS}" \
     --train-size "${TRAIN_SIZE}" \
+    "${MODEL_ARGS[@]}" \
     --workers 4
 
 deactivate

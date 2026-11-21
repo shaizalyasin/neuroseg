@@ -76,6 +76,15 @@ def parse_args():
                         help="Keep the input copy and the library's nested "
                              "output tree instead of removing them. They are "
                              "several GB per recording")
+    parser.add_argument("--model", default=None,
+                        help="Skip training and run inference with this "
+                             "model folder under <root>/<series>/pth, named "
+                             "or given as a path. Training saves weights "
+                             "every epoch and inference is a separate stage, "
+                             "so a run whose training finished and whose "
+                             "inference died has everything it needs on "
+                             "disk; retraining would buy nothing and cost "
+                             "hours")
     return parser.parse_args()
 
 
@@ -128,6 +137,42 @@ def find_denoised(output_dir):
             f"one. Remove the old output tree and run again:\n  "
             + "\n  ".join(str(path) for path in matches[:5]))
     return matches[0]
+
+
+def existing_input(directory, shape):
+    """Whether the input copy is already there and describes this recording.
+
+    Only consulted when training is being skipped, where the copy was
+    written by the run that trained the model. The shape comes from the TIFF
+    header rather than the frames, so this stays cheap on a 4 GB file. A
+    truncated or unreadable file counts as absent and gets rewritten.
+    """
+    target = Path(directory) / "movie.tif"
+    if not target.is_file():
+        return False
+    try:
+        with tifffile.TiffFile(target) as handle:
+            found = tuple(handle.series[0].shape)
+    except Exception:
+        return False
+    return found == tuple(shape)
+
+
+def model_folder(name, pth_dir):
+    """The saved model to run inference with, named or given as a path."""
+    folder = Path(name)
+    if not folder.is_absolute():
+        folder = pth_dir / name
+    if not folder.is_dir():
+        raise ValueError(
+            f"No model folder at {folder}. Training writes one per run under "
+            f"{pth_dir}; list it to see what is there.")
+    weights = sorted(folder.glob("*.pth"))
+    if not weights:
+        raise ValueError(
+            f"{folder} holds no .pth file, so there is nothing to run "
+            "inference with. Training did not reach the end of an epoch.")
+    return folder, weights
 
 
 def write_input(stack, directory):
@@ -236,13 +281,26 @@ def main():
             f"Patch depth {args.patch} exceeds the recording's {shape[0]} "
             "frames. Pass a smaller --patch, or drop --max-frames.")
 
-    print(f"Writing input copy to {datasets_path}")
-    write_input(stack, datasets_path)
-    del stack
+    if args.model:
+        model_dir, weights = model_folder(args.model, pth_dir)
+        if existing_input(datasets_path, shape):
+            print(f"Reusing the input copy at {datasets_path}")
+        else:
+            print(f"Writing input copy to {datasets_path}")
+            write_input(stack, datasets_path)
+        del stack
+        print(f"\nSkipping training: {len(weights)} saved epoch(s) in "
+              f"{model_dir.name}")
+        print(f"  using {weights[-1].name}, which is the one the library "
+              "picks")
+    else:
+        print(f"Writing input copy to {datasets_path}")
+        write_input(stack, datasets_path)
+        del stack
 
-    print(f"\nTraining for {args.epochs} epoch(s)")
-    model_dir = train(args, datasets_path, pth_dir)
-    print(f"  model: {model_dir}")
+        print(f"\nTraining for {args.epochs} epoch(s)")
+        model_dir = train(args, datasets_path, pth_dir)
+        print(f"  model: {model_dir}")
 
     print("\nDenoising")
     produced = denoise(args, datasets_path, pth_dir, model_dir, output_dir)
