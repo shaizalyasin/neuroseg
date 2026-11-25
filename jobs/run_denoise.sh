@@ -40,23 +40,45 @@
 # below refuses to start rather than dying mid-training with a full
 # filesystem.
 #
-# No --mem: TinyGPU allocates RAM per GPU and rejects the flag. One rtx2080ti
-# on tg06a comes with 23000M, and that is the real ceiling here -- the GPU
-# itself peaked at 4.9 GB of 11.
+# MEMORY IS THE BINDING CONSTRAINT, AND IT IS HOST RAM, NOT THE GPU. Across
+# every failure here the GPU peaked under 5 GB of 11. No --mem: TinyGPU
+# allocates RAM per GPU and rejects the flag.
 #
-# THE 8000-FRAME RECORDINGS NEED TWO GPUS. Training is patch by patch and fits
-# anywhere, but inference allocates buffers the size of the whole movie, so
-# the cost is set by frame count: about 15 GiB at 3000 frames and about 39 at
-# 8000. 02.00 (index 14) and 02.01 (index 15) are the two at 8000 and they
-# exceed 23000M; everything else is 2250-3024 frames and fits. Asking for a
-# second GPU doubles the memory share, and the denoiser still uses one -- GPU
-# and ngpu below are both fixed at a single device, so the output is
-# unchanged:
+# Training is patch by patch and fits anywhere. INFERENCE ALLOCATES BUFFERS
+# THE SIZE OF THE WHOLE MOVIE, so its cost is set by frame count. Measured on
+# 00.05: 3755 frames needed 30.4 GiB. Taking roughly 3 GiB as fixed overhead
+# and scaling the rest:
 #
-#   sbatch.tinygpu --gres=gpu:2 --array=14,15 jobs/run_denoise.sh
+#   peak GiB  ~=  (30.4 - 3) * frames / 3755  +  3
 #
-# 02.00 learned this the hard way: trained for 7h28m, then was OOM-killed 37
-# seconds into inference at patch 57 of 8448.
+#   3024 frames -> ~25 GiB     8000 frames -> ~61 GiB
+#
+# What a request actually buys has to be read off ReqTRES; it does not follow
+# from the node's physical RAM. The `work` partition hands out a FLAT 23000M
+# per GPU whatever the node type, while `a100` gives 120000M for one GPU:
+#
+#   sacct -M tinygpu -j <jobid> --format=JobID%18,ReqTRES%80
+#
+#   work, 1 GPU        23000M = 22.5 GiB    rtx2080ti (4/node), rtx3080
+#   work, 4 GPUs       92000M = 89.8 GiB    (8/node) and v100 (4/node) all
+#   a100, 1 GPU       120000M = 117.2 GiB   give the same 23000M per GPU
+#
+# So one GPU covers everything up to about 3000 frames, and no more. The
+# recordings that need more are 02.00 and 02.01 (index 14 and 15, 8000
+# frames) and 00.05 (index 5, 3755), and they want either one a100 or four
+# GPUs on `work`. Four rtx3080 is half a node; four rtx2080ti is a whole one
+# and queues far longer.
+#
+#   sbatch.tinygpu --partition=a100 --gres=gpu:a100:1 --time=02:00:00 \
+#       --array=14 jobs/run_denoise.sh <model folder>
+#
+# Ask for a walltime that matches the work. Inference alone is well under an
+# hour; the 24h default below is for training, and a 24h request is much
+# harder to schedule than a 2h one.
+#
+# Learned the hard way: 02.00 trained for 7h28m and was then OOM-killed 37
+# seconds into inference at patch 57 of 8448. 00.05 and 02.01 died the same
+# way, after full training runs of their own.
 
 set -euo pipefail
 
