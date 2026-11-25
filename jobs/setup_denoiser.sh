@@ -51,6 +51,8 @@ set -euo pipefail
 VENV="${DENOISE_VENV:-${WORK}/neuroseg/denoise-venv}"
 SOURCE="${DENOISE_SOURCE:-${WORK}/neuroseg/DeepCAD-RT}"
 REPO="${DENOISE_REPO:-https://github.com/cabooster/DeepCAD-RT}"
+# The commit H2a's denoised movies were produced with. See the pin below.
+REF="${DENOISE_REF:-}"
 # The importable root inside the clone: `deepcad` sits directly under it.
 PACKAGE_ROOT="${SOURCE}/DeepCAD_RT_pytorch"
 
@@ -133,7 +135,22 @@ python -m pip install --quiet --upgrade pip
 if [[ -d "${SOURCE}/.git" ]]; then
     echo "Already cloned: ${SOURCE}"
 else
-    git clone --depth 1 "${REPO}" "${SOURCE}"
+    git clone --quiet "${REPO}" "${SOURCE}"
+fi
+
+# Pin the denoiser. The movies used in the report came from this commit, and
+# `master` moving would change what H2a measured without changing anything
+# in this repository. Override with DENOISE_REF to test another version.
+if [[ -n "${REF}" ]]; then
+    git -C "${SOURCE}" fetch --quiet origin "${REF}" 2>/dev/null || true
+    if ! git -C "${SOURCE}" checkout --quiet "${REF}" 2>/dev/null; then
+        echo "Cannot check out ${REF} in ${SOURCE}." >&2
+        echo "If the clone is shallow: git -C ${SOURCE} fetch --unshallow" >&2
+        exit 1
+    fi
+else
+    echo "WARNING: no commit pinned, using whatever ${REPO} HEAD is today."
+    echo "         The report's results came from a specific commit."
 fi
 
 if [[ ! -d "${PACKAGE_ROOT}/deepcad" ]]; then
