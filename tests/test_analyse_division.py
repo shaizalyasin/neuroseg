@@ -14,13 +14,15 @@ the log holds runs from three other hypotheses on these same recordings.
 """
 
 import math
+import sys
 
 import numpy as np
 import pytest
 
+from src.splits import SATURATED_METRIC_SERIES
 from scripts.analyse_division import (LENIENT, MIN_LENIENT, PIXEL_RATES,
-                                      STRICT, paired, retention, sign_test,
-                                      tables)
+                                      STRICT, paired, parse_args,
+                                      retention, sign_test, tables)
 
 
 def run(series, method, hypothesis="h1", timestamp="2026-11-20T10:00",
@@ -150,3 +152,24 @@ class TestSignTest:
     def test_non_finite_values_are_dropped(self):
         negative, n, _ = sign_test([-1.0, np.nan, -1.0])
         assert (negative, n) == (2, 2)
+
+
+class TestDefaults:
+    """Both halves of H1 have to be read off the same recordings, or the
+    report quotes two results computed on different sets.
+
+    03.00 matters more here than anywhere else. It is excluded *because*
+    centroid matching saturates at its neuron density -- centroid F1 0.923
+    against IoU-50 F1 0.164 -- and that ratio is the quantity this script
+    reports. Pooling it lets the one recording whose lenient score is known
+    to be meaningless set the scale of the effect.
+    """
+
+    def test_the_saturated_series_is_excluded_by_default(self, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["analyse_division.py"])
+        assert set(parse_args().exclude) == set(SATURATED_METRIC_SERIES)
+
+    def test_include_all_overrides_it(self, monkeypatch):
+        monkeypatch.setattr(sys, "argv",
+                            ["analyse_division.py", "--include-all"])
+        assert parse_args().include_all is True

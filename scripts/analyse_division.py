@@ -49,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.config import warn_if_paths_unset
 from src.logger import load_runs
+from src.splits import SATURATED_METRIC_SERIES, exclusion_reason
 from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION,
                                         bootstrap_ci,
                                         latest_by_series_and_method)
@@ -79,8 +80,19 @@ def parse_args():
                              "from the unperturbed H1 runs")
     parser.add_argument("--bootstrap", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--exclude", default="",
-                        help="Comma-separated series to leave out")
+    # Defaults match scripts/analyse_hypotheses.py, so both halves of H1 are
+    # read off the same recordings. 03.00 matters more here than anywhere
+    # else: it is excluded *because* centroid matching saturates at its
+    # neuron density -- centroid F1 0.923 against IoU-50 F1 0.164 -- and
+    # that ratio is the quantity this script reports. Including it would let
+    # the one recording whose lenient score is known to be meaningless set
+    # the scale of the effect.
+    parser.add_argument("--exclude", nargs="*",
+                        default=list(SATURATED_METRIC_SERIES),
+                        help="Series to leave out of the pooled result")
+    parser.add_argument("--include-all", action="store_true",
+                        help="Pool every recording, excluding none. Shows "
+                             "what the exclusions are doing")
     return parser.parse_args()
 
 
@@ -232,7 +244,7 @@ def main():
     args = parse_args()
     warn_if_paths_unset()
 
-    exclude = {s.strip() for s in args.exclude.split(",") if s.strip()}
+    exclude = set() if args.include_all else set(args.exclude)
     records = load_runs()
     by_metric = tables(records, args.hypothesis, exclude)
 
@@ -247,8 +259,8 @@ def main():
     print("  Division of labour: what survives when shape starts to count")
     print("=" * 76)
     print(f"  {len(series_seen)} recordings, hypothesis {args.hypothesis}")
-    if exclude:
-        print(f"  excluded: {', '.join(sorted(exclude))}")
+    for series in sorted(exclude):
+        print(f"  excluding {series}: {exclusion_reason(series) or 'asked'}")
 
     gaps = [report_retention(by_metric, strict, args) for strict in STRICT]
     report_pixel_rates(by_metric, args)
