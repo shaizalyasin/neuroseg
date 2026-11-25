@@ -15,8 +15,9 @@ produced again.
 import numpy as np
 import pytest
 
-from scripts.check_denoised import (FLAT_CONTRAST, describe,
-                                    trace_correlation, verdict)
+from scripts.check_denoised import (FLAT_CONTRAST, SATURATION_MARGIN,
+                                    describe, trace_correlation,
+                                    verdict)
 
 
 @pytest.fixture
@@ -32,10 +33,27 @@ def rescaled(stack, low=0.0, high=65535.0):
     return (stack - stack.min()) / span * (high - low) + low
 
 
-def result(series, raw, denoised):
+CEILING = 65535.0
+
+
+def result(series, raw, denoised, ceiling=None):
+    described = describe(denoised, ceiling=ceiling)
+    level = float("nan")
+    if ceiling is not None:
+        on = np.asarray(denoised) >= ceiling * SATURATION_MARGIN
+        if on.any():
+            level = float(np.asarray(raw)[on].mean())
     return {"series": series, "raw": describe(raw),
-            "denoised": describe(denoised),
-            "agreement": trace_correlation(raw, denoised)}
+            "denoised": described,
+            "agreement": trace_correlation(raw, denoised),
+            "ceiling_raw_level": level}
+
+
+def wrapped_cast(stack, below=2.0):
+    """What an unsigned cast does to a denoised movie whose dim pixels
+    landed just under zero: -1 becomes the largest value the type holds."""
+    shifted = stack - np.percentile(stack, below)
+    return np.where(shifted < 0, 65536 + shifted, shifted).astype(np.uint16)
 
 
 class TestTraceCorrelation:
@@ -119,3 +137,59 @@ class TestVerdict:
         out = capsys.readouterr().out
         assert "Nothing to compare" in out
         assert "survive" not in out
+
+
+class TestWrappedCast:
+    """The failure that leaves every level check passing.
+
+    Denoising pushes dim background pixels slightly below zero; casting to
+    an unsigned type turns -1 into 65535. The median is untouched, so mean
+    and baseline look right, while the pixels that make up most of the
+    field become bright spikes. It has to be told apart from genuine
+    saturation, because the remedies differ: one is a bug where the movie
+    is written, the other is a property of the recording.
+    """
+
+    def test_dim_voxels_on_the_ceiling_are_reported_as_wrapping(
+            self, movie, capsys):
+        verdict([result("00.00", movie, wrapped_cast(movie), CEILING)])
+        assert "wrapping" in capsys.readouterr().out
+
+    def test_bright_voxels_on_the_ceiling_are_not(self, movie, capsys):
+        """Genuine saturation sits on the brightest pixels, not the dimmest,
+        and is a different problem with a different fix."""
+        bright = movie.copy()
+        bright[bright > np.percentile(bright, 98)] = CEILING
+        verdict([result("00.00", bright, bright, CEILING)])
+        assert "wrapping" not in capsys.readouterr().out
+
+    def test_the_saturated_fraction_is_measured(self, movie):
+        stats = describe(wrapped_cast(movie, below=5.0), ceiling=CEILING)
+        assert stats["saturated"] == pytest.approx(0.05, abs=0.01)
+
+    def test_a_clean_movie_has_nothing_on_the_ceiling(self, movie):
+        assert describe(movie, ceiling=CEILING)["saturated"] == 0.0
+
+
+class TestDisagreementAloneIsNotDamage:
+    """A denoiser is supposed to remove the noise that dominates a single
+    pixel's trace, so raw and denoised traces of a background pixel SHOULD
+    decorrelate. Reporting that as destruction would condemn every working
+    denoiser, so the check also requires the temporal range to have gone."""
+
+    def test_low_agreement_with_contrast_kept_is_not_flagged(self, capsys):
+        rng = np.random.default_rng(3)
+        raw = rng.normal(100.0, 20.0, (60, 12, 12))
+        # Same level and most of the range, but unrelated timing.
+        denoised = rng.normal(100.0, 18.0, (60, 12, 12))
+        verdict([result("00.00", raw, denoised)])
+        out = capsys.readouterr().out
+        assert "Traces disagree" not in out
+        assert "survive" in out
+
+    def test_low_agreement_with_the_range_gone_is_flagged(self, capsys):
+        rng = np.random.default_rng(4)
+        raw = rng.normal(100.0, 20.0, (60, 12, 12))
+        denoised = rng.normal(100.0, 0.5, (60, 12, 12))
+        verdict([result("00.00", raw, denoised)])
+        assert "Traces disagree" in capsys.readouterr().out

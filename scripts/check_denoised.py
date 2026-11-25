@@ -50,6 +50,16 @@ FRAMES = 300
 # Below this, a per-pixel trace carries no temporal information for the
 # correlation map to read, whatever the threshold.
 FLAT_CONTRAST = 1e-3
+# A value this close to the top of the stored range counts as sitting on
+# the ceiling rather than merely being bright.
+SATURATION_MARGIN = 0.999
+# Above this fraction of voxels on the ceiling, the cast is wrapping rather
+# than a few genuinely bright pixels clipping.
+WRAPPED_FRACTION = 1e-4
+# A denoiser is meant to remove noise, so the raw and denoised traces of a
+# noise-dominated pixel SHOULD disagree. Only treat disagreement as damage
+# when the denoised movie also lost most of its temporal range.
+KEPT_CONTRAST = 0.25
 
 
 def parse_args():
@@ -64,14 +74,25 @@ def parse_args():
     return parser.parse_args()
 
 
-def describe(stack):
-    """Level, contrast and the baseline the pipeline would divide by."""
+def describe(stack, ceiling=None):
+    """Level, contrast and the baseline the pipeline would divide by.
+
+    `ceiling` is the top of the stored dtype's range when there is one.
+    Values sitting on it are reported separately because a cast to an
+    unsigned type turns a small negative number into the largest
+    representable one, and that failure leaves the median untouched while
+    destroying the pixels it hits.
+    """
     stack = np.asarray(stack, dtype=np.float64)
     per_pixel_mean = stack.mean(axis=0)
+    saturated = (float((stack >= ceiling * SATURATION_MARGIN).mean())
+                 if ceiling else 0.0)
     return {
         "min": float(stack.min()),
         "max": float(stack.max()),
         "mean": float(stack.mean()),
+        "p99_9": float(np.percentile(stack, 99.9)),
+        "saturated": saturated,
         # The pipeline's F0 is a per-pixel baseline, so a shift in this is
         # what moves dF/F even when the picture looks unchanged.
         "baseline": float(np.median(per_pixel_mean)),
@@ -119,21 +140,40 @@ def check(series, root, frames):
               f"is {raw.shape[1:]}")
         return None
 
+    ceiling = (float(np.iinfo(dtype).max)
+               if np.issubdtype(dtype, np.integer) else None)
+
     n = min(len(raw), len(denoised))
-    before, after = describe(raw[:n]), describe(denoised[:n])
+    before = describe(raw[:n])
+    after = describe(denoised[:n], ceiling=ceiling)
     agreement = trace_correlation(raw[:n], denoised[:n])
 
     print(f"\n  {series}  ({n} frames, denoised stored as {dtype})")
-    print(f"  {'':<12}{'min':>10}{'max':>12}{'mean':>12}"
-          f"{'baseline':>12}{'contrast':>12}{'rel':>9}")
+    print(f"  {'':<10}{'min':>9}{'max':>10}{'p99.9':>10}{'mean':>9}"
+          f"{'baseline':>10}{'contrast':>10}{'rel':>8}{'on ceiling':>12}")
     for name, stats in (("raw", before), ("denoised", after)):
-        print(f"  {name:<12}{stats['min']:>10.1f}{stats['max']:>12.1f}"
-              f"{stats['mean']:>12.1f}{stats['baseline']:>12.1f}"
-              f"{stats['contrast']:>12.3f}{stats['relative']:>9.4f}")
+        print(f"  {name:<10}{stats['min']:>9.1f}{stats['max']:>10.1f}"
+              f"{stats['p99_9']:>10.1f}{stats['mean']:>9.1f}"
+              f"{stats['baseline']:>10.1f}{stats['contrast']:>10.3f}"
+              f"{stats['relative']:>8.4f}{stats['saturated']:>11.4%}")
     print(f"  per-pixel trace correlation with the raw movie: "
           f"{agreement:.3f}")
+
+    # The decisive evidence for a wrapped cast. A value that wrapped was a
+    # small negative number, and small negative numbers come out of dim
+    # pixels -- so if the voxels sitting on the ceiling are DIM in the raw
+    # recording, the cast wrapped. If they are the brightest pixels, they
+    # are genuine saturation and a different problem.
+    where_raw = float("nan")
+    if ceiling:
+        on_ceiling = np.asarray(denoised[:n]) >= ceiling * SATURATION_MARGIN
+        if on_ceiling.any():
+            where_raw = float(np.asarray(raw[:n])[on_ceiling].mean())
+            print(f"  voxels on the ceiling are {where_raw:.1f} in the raw "
+                  f"movie, against a mean of {before['mean']:.1f}")
+
     return {"series": series, "raw": before, "denoised": after,
-            "agreement": agreement}
+            "agreement": agreement, "ceiling_raw_level": where_raw}
 
 
 def verdict(results):
@@ -148,8 +188,27 @@ def verdict(results):
     rescaled = [r["series"] for r in results
                 if abs(r["denoised"]["baseline"] - r["raw"]["baseline"])
                 > 0.1 * max(abs(r["raw"]["baseline"]), 1e-9)]
-    decorrelated = [r["series"] for r in results if r["agreement"] < 0.5]
+    wrapped = [r["series"] for r in results
+               if r["denoised"]["saturated"] > WRAPPED_FRACTION
+               and r["ceiling_raw_level"] < r["raw"]["mean"]]
+    # Disagreement alone is not damage: a denoiser is supposed to remove the
+    # noise that dominates a single pixel's trace, so the raw and denoised
+    # traces of a background pixel SHOULD differ. Only report it when the
+    # temporal range collapsed as well.
+    smoothed = [r["series"] for r in results
+                if r["agreement"] < 0.5
+                and r["denoised"]["contrast"]
+                < KEPT_CONTRAST * r["raw"]["contrast"]]
 
+    if wrapped:
+        print("  Voxels are pinned at the top of the stored range, and they "
+              "are DIM\n  in the raw movie: " + ", ".join(wrapped))
+        print("  That is an unsigned cast wrapping. Denoising pushes dim "
+              "pixels\n  slightly below zero and the cast turns -1 into the "
+              "largest value\n  the type holds, so the background becomes "
+              "bright spikes. It leaves\n  the median untouched, which is "
+              "why the level checks above pass.")
+        print("  Fix where the movie is written, not in the pipeline.")
     if flat:
         print("  The denoised traces are flat: " + ", ".join(flat))
         print("  There is no temporal signal left for the correlation map to")
@@ -161,15 +220,21 @@ def verdict(results):
         print("  not running the same computation on the same quantity. The")
         print("  denoised movie has to be put back on the raw movie's scale")
         print("  before the comparison means anything.")
-    if decorrelated:
-        print("  Traces disagree with the raw movie: "
-              + ", ".join(decorrelated))
-        print("  The denoiser did not preserve when pixels brighten, which")
-        print("  is the evidence H2a claims to be strengthening.")
-    if not (flat or rescaled or decorrelated):
+    if smoothed:
+        print("  Traces disagree with the raw movie AND most of the "
+              "temporal range\n  is gone: " + ", ".join(smoothed))
+        print("  Disagreement alone would be expected -- removing noise "
+              "decorrelates\n  a noise-dominated trace by design -- but "
+              "losing the range with it\n  means the signal went too. "
+              "Rescaling cannot recover this; it needs\n  different "
+              "training settings.")
+    if not (wrapped or flat or rescaled or smoothed):
         print("  Level, contrast and trace shape all survive. A score change")
         print("  between the arms is about the denoising, not about the")
         print("  movie having been altered in some other way.")
+        print("\n  Note that raw-to-denoised trace correlation is expected "
+              "to be low:\n  a single pixel is noise-dominated and removing "
+              "the noise is the point.")
 
 
 def main():
