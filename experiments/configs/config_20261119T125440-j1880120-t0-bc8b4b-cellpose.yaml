@@ -1,0 +1,26 @@
+uid: 20261119T125440-j1880120-t0-bc8b4b-cellpose
+hypothesis: h2b
+dataset: '02.00'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 8.0
+n_frames_loaded: 8000
+n_frames_total: 8000
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: motion sweep, both jitter=0.0 drift=0.0 seed=0
+perturbation: none
+movie_source: ''
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: morphology_only
+method: cellpose
+projection: mean
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 2258.3

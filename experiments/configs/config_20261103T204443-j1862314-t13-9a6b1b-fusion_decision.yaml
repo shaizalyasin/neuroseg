@@ -1,0 +1,20 @@
+uid: 20261103T204443-j1862314-t13-9a6b1b-fusion_decision
+hypothesis: h1
+dataset: '01.01'
+lab: hausser
+split: heldout
+seed: 0
+rate_hz: 7.5
+n_frames_loaded: 1825
+n_frames_total: 1825
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 13
+condition: fusion_decision
+method: fusion_decision
+projection: mean
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 483.6

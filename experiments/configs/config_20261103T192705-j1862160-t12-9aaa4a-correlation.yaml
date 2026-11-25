@@ -1,0 +1,21 @@
+uid: 20261103T192705-j1862160-t12-9aaa4a-correlation
+hypothesis: h1
+dataset: '01.00'
+lab: hausser
+split: heldout
+seed: 0
+rate_hz: 7.5
+n_frames_loaded: 2250
+n_frames_total: 2250
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: correlation map only, for the threshold sweep
+condition: temporal_only
+method: correlation
+corr_threshold: 0.19596543908119202
+corr_threshold_mode: q92
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 547.5

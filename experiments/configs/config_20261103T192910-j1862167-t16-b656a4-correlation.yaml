@@ -1,0 +1,21 @@
+uid: 20261103T192910-j1862167-t16-b656a4-correlation
+hypothesis: h1
+dataset: '03.00'
+lab: losonczy
+split: heldout
+seed: 0
+rate_hz: 7.5
+n_frames_loaded: 2250
+n_frames_total: 2250
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: correlation map only, for the threshold sweep
+condition: temporal_only
+method: correlation
+corr_threshold: 0.35439473390579224
+corr_threshold_mode: q92
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 516.1

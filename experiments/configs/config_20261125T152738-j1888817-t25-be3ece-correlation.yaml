@@ -1,0 +1,27 @@
+uid: 20261125T152738-j1888817-t25-be3ece-correlation
+hypothesis: h2a
+dataset: '00.06'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3107
+n_frames_total: 3107
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: h2a denoised arm, array task 25
+perturbation: movie
+movie_source: /home/woody/iwb3/iwb3128h/neuroseg/output/denoise/denoised_00.06.tif
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: temporal_only
+method: correlation
+corr_threshold: 0.9994586110115051
+corr_threshold_mode: q88
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 913.7

@@ -1,0 +1,26 @@
+uid: 20261125T152637-j1888815-t23-0ab418-cellpose
+hypothesis: h2a
+dataset: '00.04'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3137
+n_frames_total: 3137
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: h2a denoised arm, array task 23
+perturbation: movie
+movie_source: /home/woody/iwb3/iwb3128h/neuroseg/output/denoise/denoised_00.04.tif
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: morphology_only
+method: cellpose
+projection: mean
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 949.4

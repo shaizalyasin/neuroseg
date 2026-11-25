@@ -1,0 +1,21 @@
+uid: 20261103T180749-j1862038-t5-8255f0-correlation
+hypothesis: h1
+dataset: '00.05'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3755
+n_frames_total: 3755
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 5
+condition: temporal_only
+method: correlation
+corr_threshold: 0.026961753144860268
+corr_threshold_mode: 'null'
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 1160.1

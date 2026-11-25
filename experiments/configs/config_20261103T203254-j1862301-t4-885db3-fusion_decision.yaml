@@ -1,0 +1,20 @@
+uid: 20261103T203254-j1862301-t4-885db3-fusion_decision
+hypothesis: h1
+dataset: '00.04'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3137
+n_frames_total: 3137
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 4
+condition: fusion_decision
+method: fusion_decision
+projection: mean
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 808.7

@@ -1,0 +1,19 @@
+uid: 20261103T182141-j1862052-t17-24b6ee-fusion_channels
+hypothesis: h1
+dataset: '04.00'
+lab: harvey
+split: heldout
+seed: 0
+rate_hz: 6.75
+n_frames_loaded: 3000
+n_frames_total: 3000
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 17
+condition: fusion_channels
+method: fusion_channels
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 873.6

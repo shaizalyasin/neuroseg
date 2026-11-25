@@ -1,0 +1,20 @@
+uid: 20261101T020310-j1858596-t13-a53d84-cellpose
+hypothesis: h1
+dataset: '01.01'
+lab: hausser
+split: heldout
+seed: 0
+rate_hz: 7.5
+n_frames_loaded: 1825
+n_frames_total: 1825
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 13
+condition: morphology_only
+method: cellpose
+projection: mean
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 534.6

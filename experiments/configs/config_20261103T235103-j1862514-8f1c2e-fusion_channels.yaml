@@ -1,0 +1,19 @@
+uid: 20261103T235103-j1862514-8f1c2e-fusion_channels
+hypothesis: h1
+dataset: '02.00'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 8.0
+n_frames_loaded: 8000
+n_frames_total: 8000
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: determinism check, seed 0
+condition: fusion_channels
+method: fusion_channels
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 2165.1

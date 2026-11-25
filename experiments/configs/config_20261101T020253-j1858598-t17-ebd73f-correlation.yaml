@@ -1,0 +1,20 @@
+uid: 20261101T020253-j1858598-t17-ebd73f-correlation
+hypothesis: h1
+dataset: '04.00'
+lab: harvey
+split: heldout
+seed: 0
+rate_hz: 6.75
+n_frames_loaded: 3000
+n_frames_total: 3000
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 17
+condition: temporal_only
+method: correlation
+corr_threshold: 0.15
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 783.8

@@ -1,0 +1,26 @@
+uid: 20261125T151508-j1888789-t10-ab98bf-cellpose
+hypothesis: h2a
+dataset: '00.10'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 2908
+n_frames_total: 2908
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: h2a raw arm, array task 10
+perturbation: none
+movie_source: ''
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: morphology_only
+method: cellpose
+projection: mean
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 1018.0

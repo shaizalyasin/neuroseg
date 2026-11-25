@@ -1,0 +1,27 @@
+uid: 20261125T151508-j1888788-t9-801cae-correlation
+hypothesis: h2a
+dataset: '00.09'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3027
+n_frames_total: 3027
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: h2a raw arm, array task 9
+perturbation: none
+movie_source: ''
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: temporal_only
+method: correlation
+corr_threshold: 0.08439267426729202
+corr_threshold_mode: q88
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 1069.2

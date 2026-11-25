@@ -1,0 +1,19 @@
+uid: 20261103T181330-j1862042-t7-32ae26-fusion_channels
+hypothesis: h1
+dataset: '00.07'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3110
+n_frames_total: 3110
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: full length, all conditions, array task 7
+condition: fusion_channels
+method: fusion_channels
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 916.2

@@ -1,0 +1,27 @@
+uid: 20261119T125441-j1880113-t10-a3ce44-correlation
+hypothesis: h3
+dataset: '00.10'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 2908
+n_frames_total: 2908
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: max projection, H3 mechanism, array task 10
+perturbation: none
+movie_source: ''
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: temporal_only
+method: correlation
+corr_threshold: 0.05226025730371475
+corr_threshold_mode: q88
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 1055.7

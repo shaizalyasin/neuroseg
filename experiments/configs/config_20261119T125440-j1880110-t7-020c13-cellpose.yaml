@@ -1,0 +1,26 @@
+uid: 20261119T125440-j1880110-t7-020c13-cellpose
+hypothesis: h3
+dataset: '00.07'
+lab: svoboda
+split: train
+seed: 0
+rate_hz: 7.0
+n_frames_loaded: 3110
+n_frames_total: 3110
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: max projection, H3 mechanism, array task 7
+perturbation: none
+movie_source: ''
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: morphology_only
+method: cellpose
+projection: max
+cp_model: cpsam
+cp_diameter: null
+runtime_s: 1114.7

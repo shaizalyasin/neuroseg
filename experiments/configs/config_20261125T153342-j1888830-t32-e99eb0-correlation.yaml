@@ -1,0 +1,27 @@
+uid: 20261125T153342-j1888830-t32-e99eb0-correlation
+hypothesis: h2a
+dataset: '01.01'
+lab: hausser
+split: heldout
+seed: 0
+rate_hz: 7.5
+n_frames_loaded: 1825
+n_frames_total: 1825
+motion_correct: true
+background_stage: after_dff
+dff_baseline: smoothed
+dff_window_seconds: 4.0
+notes: h2a denoised arm, array task 32
+perturbation: movie
+movie_source: /home/woody/iwb3/iwb3128h/neuroseg/output/denoise/denoised_01.01.tif
+motion_jitter_px: ''
+motion_drift_px: ''
+motion_kind: ''
+motion_seed: ''
+condition: temporal_only
+method: correlation
+corr_threshold: 0.8995610475540161
+corr_threshold_mode: q88
+corr_min_area: 20
+corr_max_area: 500
+runtime_s: 649.9
