@@ -30,6 +30,7 @@ python scripts/check_projection.py    --neurons experiments/neurons   # H3
 python scripts/analyse_division.py                                    # H1, division of labour
 python scripts/analyse_perturbation.py                                # H2b
 python scripts/analyse_denoise.py     --neurons experiments/neurons   # H2a
+python scripts/check_evidence.py      --neurons experiments/neurons   # H1, what predicts the gain
 python -m pytest -q                                                   # 702 tests
 ```
 
@@ -155,6 +156,10 @@ read off `ReqTRES` rather than assumed.
 
 Without a scheduler, the `python` line inside each script runs directly —
 loop over the series list in the script's header.
+
+`scripts/check_proxy.py` belongs here rather than in Tier 1: it reads the
+correlation maps, which are bulk arrays written to `$NEUROSEG_OUTPUT` and
+not kept in the repository. Produce them with `jobs/run_maps.sh`.
 
 Then rebuild the log and run Tier 1.
 

@@ -1,29 +1,22 @@
-"""Controlled changes to the input movie, shared by both halves of H2.
+"""Controlled changes to the input movie, for H2.
 
-Every other hypothesis in this project is observational: 19 recordings are
-measured as they come and relationships are read across them. That design is
-what the annotation-protocol confound keeps threatening, because lab, label
-protocol, firing rate and optics all vary together and no single recording can
-be compared with itself.
+Every other hypothesis here is observational: recordings are measured as
+they come and relationships read across them, with lab, label protocol,
+firing rate and optics all varying together. These functions let H2 compare
+each recording with itself instead, by changing the input and leaving every
+detection stage untouched.
 
-These functions exist so H2 does not work that way. They change the movie and
-leave every detection stage untouched, so each recording is compared with
-itself and the only thing that differs is the input. Motion degrades it;
-denoising improves it. The same harness carries both.
+Motion is generated in two components rather than one amplitude, because
+they are expected to damage different evidence:
 
-Motion is generated in two components, because they are not the same
-perturbation and the pipeline's own summary already separates them:
+- `jitter` moves the field frame to frame, so a pixel's time series stops
+  being one neuron's -- what the correlation map reads.
+- `drift` moves it slowly end to end. Local correlation survives, but a time
+  projection smears -- what Cellpose reads.
 
-- `jitter` moves the field frame to frame. A pixel's time series stops being
-  one neuron's, which is what the correlation map reads.
-- `drift` moves it slowly from one end of the recording to the other. Each
-  pixel still sees one neuron for a long run, so local correlation survives,
-  but a time projection smears, which is what Cellpose reads.
-
-So the two components are expected to damage different evidence sources, and
-are therefore injected independently rather than as one amplitude. Both are
-specified in the units `scripts/measure_motion.py` reports, so a sweep can say
-where it sits against the real recordings instead of using arbitrary numbers.
+Both are specified in the units `scripts/measure_motion.py` reports, so a
+sweep can be placed against the real recordings rather than against
+arbitrary pixel counts. `docs/experiments.md` covers the control arms.
 """
 import numpy as np
 from scipy.ndimage import shift as ndshift

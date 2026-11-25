@@ -12,10 +12,24 @@ how its pixels fluctuate over time.
 - **Correlation** detection uses only the fluctuation, so it is blind to silent cells.
 - **Cellpose** uses only the appearance, so it is blind to activity.
 
-This repository runs both and scores them against Neurofinder ground truth. It is the
-basis for three questions: whether combining the two kinds of evidence detects more
-neurons than either alone, how each degrades as motion increases, and whether
-correlation detection is biased towards active neurons.
+This repository runs both and scores them against Neurofinder ground truth, then uses
+four controlled experiments to ask where each detector's evidence actually comes from.
+
+**To check the results, see [REPRODUCE.md](REPRODUCE.md).** Every number below is
+printed by a handful of commands that read the experiment log committed here — no GPU,
+no data download, a few minutes.
+
+## Results
+
+Reported on 18 recordings; the analyses name the one they exclude and why.
+
+| Question | Finding |
+|---|---|
+| Does fusing the two kinds of evidence detect more neurons? | Not reliably — **+0.020 F1 [−0.012, +0.052]** over the better single detector, better on 10 of 18. It does help on the four held-out labs: **+0.114 [+0.084, +0.164]**, 4 of 4. |
+| Are the two detectors redundant, then? | No. Requiring shape overlap rather than proximity, the correlation map keeps **44.9%** of its score against Cellpose's **81.2%**. Temporal evidence localises neurons; morphological evidence delineates them. |
+| Is Cellpose's bias towards active neurons intrinsic? | No — it is inherited from the projection it reads. A more activity-sensitive projection makes it **+0.369 [+0.228, +0.548]** more biased, on 18 of 18, while the temporal detector moves by exactly **+0.000**. |
+| Does motion damage the two differently? | Motion costs the temporal detector more under both components (**+11.7%** jitter, **+11.5%** drift at 4 px, above a resampling control), but jitter and drift do not separate as predicted. |
+| Does denoising help the temporal detector specifically? | Not answered. The denoiser raised background neighbour-correlation from **0.03 to 0.81**, flattening the map the temporal detector reads. Measured directly with `scripts/check_denoised.py` rather than inferred from the score drop. |
 
 ## Setup
 
@@ -171,10 +185,18 @@ neuroseg/
 │       └── cellpose.py         # morphological evidence
 ├── scripts/
 │   ├── preflight.py            # check everything before queueing jobs
-│   ├── analyse_neurons.py      # per-neuron detection and activity analysis
+│   ├── analyse_hypotheses.py   # fusion, and activity slopes
+│   ├── analyse_division.py     # what survives when shape counts
+│   ├── check_projection.py     # where the activity bias comes from
+│   ├── analyse_perturbation.py # the motion sweep
+│   ├── denoise.py              # train a denoiser, write the movie
+│   ├── analyse_denoise.py      # raw against denoised, paired
+│   ├── check_denoised.py       # is a denoised movie still the recording?
+│   ├── analyse_neurons.py      # per-neuron detection and activity table
 │   └── check_determinism.py    # verify seeds change nothing
 ├── jobs/                       # SLURM scripts for the cluster
-├── experiments/                # the experiment log, tracked in git
+├── experiments/                # the log: one config, metrics and neuron
+│                               # table per run, tracked in git
 ├── docs/
 └── tests/
 ```
@@ -185,8 +207,8 @@ log rows recording `cp_model=cyto3` were in fact `cpsam` runs.
 ## Checks
 
 ```bash
-python scripts/preflight.py        # datasets, packages, paths, splits
-python -m pytest tests     # unit tests
+python scripts/preflight.py   # datasets, packages, paths, splits
+python -m pytest -q           # unit tests
 ```
 
 Run `scripts/preflight.py` before submitting any cluster job; it fails loudly on a

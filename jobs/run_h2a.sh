@@ -79,11 +79,8 @@ module load python/3.12-conda
 
 export NEUROSEG_DATA="${WORK}/neuroseg/data"
 export NEUROSEG_OUTPUT="${WORK}/neuroseg/output"
-# Create it rather than assume it exists. docs/cluster.md says to make it by
-# hand once, so every job quietly depended on that having been done -- and on
-# $WORK being reachable at the moment the task starts. Three tasks died 28
-# seconds in with a bare "No such file or directory" when nodes came back
-# from maintenance before the filesystem was ready.
+# Create it rather than assume it exists: $WORK is not always reachable the
+# moment a task starts, and the failure is a bare "No such file or directory".
 mkdir -p "${NEUROSEG_OUTPUT}"
 
 cd "${WORK}/neuroseg/code"
@@ -112,10 +109,9 @@ fi
 python scripts/preflight.py --series "${SERIES}" --quick
 echo
 
-# The identifier of the run this task produces, so the table below describes
-# THIS run rather than whichever run of the same recording finished last.
-# Two arrays touching one series is not hypothetical: it already cost 02.00
-# its max-projection table, with no error and no skipped-series message. Here
+# Pin the identifier of the run this task produces, so the table below
+# describes THIS run and not whichever run of the same recording finished
+# last. Several arrays touch each recording. Here
 # the two arms of this very array touch each recording, so it is certain.
 UID_FILE="${NEUROSEG_OUTPUT}/uid_${SLURM_ARRAY_JOB_ID:-local}_${INDEX}.txt"
 

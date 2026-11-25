@@ -12,83 +12,35 @@
 #
 #   sbatch.tinygpu jobs/run_motion.sh
 #
-# Jitter and drift are injected separately, not as one amplitude. They are
-# different perturbations: jitter breaks a pixel's time series, which is what
-# the correlation map reads, while drift smears a time projection, which is
-# what Cellpose reads. Injecting them together would measure their sum and
-# answer neither question.
+# Jitter and drift are injected separately, not as one amplitude: jitter
+# breaks a pixel's time series, which the correlation map reads, while drift
+# smears a time projection, which Cellpose reads. Injecting them together
+# would measure their sum and answer neither question.
 #
 # Amplitudes are in the units scripts/measure_motion.py reports on the real
-# recordings, so each point can be placed against them rather than being an
-# arbitrary pixel count. 0 is the unperturbed run: the code skips resampling
-# entirely at zero, so that point equals the clean run exactly rather than
-# nearly.
+# recordings, so each point can be placed against them. Zero skips
+# resampling entirely, so that point equals a clean run exactly.
 #
-# Three seeds per amplitude. This is the one stage of the pipeline with a
-# random component, so here seed spread is a real error bar -- unlike the
-# rest of the pipeline, where it would be reporting zero. See docs/experiments.md.
+# One recording. The comparison is within a recording, between amplitudes,
+# so a second one adds a second curve rather than more evidence. 02.00 has
+# the most timepoints, which the temporal detector needs to be given a fair
+# chance before motion is added.
 #
-# One recording, not all 19. The comparison is within a recording, between
-# amplitudes, so a second recording adds a second curve rather than more
-# evidence for the first. 02.00 is the development set: 8000 frames, the most
-# timepoints of any series, which is what the temporal detector needs to be
-# given a fair chance before motion is added.
+# Three seeds per amplitude: this is the one stage with a random component,
+# so here seed spread is a real error bar. The three seeds at zero measure
+# GPU non-determinism instead, which is the floor the curve is read against.
 #
-# The zero point is run once, not once per component: with nothing injected
-# the two components are the same run, and the code skips resampling at zero
-# so it is the same run as a clean one too. Its three seeds therefore measure
-# GPU non-determinism rather than motion, which is exactly the floor the
-# curve needs to be read against -- a drop smaller than the spread at zero is
-# not a drop.
-#
-# Two further arms control for the measurement itself. Injecting motion
-# resamples every frame, and motion correction resamples it again; two
-# resamplings strip high-frequency detail. That costs a pixel-level
-# correlation map more than a time average, which would look exactly like
-# "jitter damages temporal evidence" while being an artefact of
-# interpolation. A control has to reproduce the two resamplings while leaving
-# no motion behind, and whatever gap it opens between the detectors is the
-# floor the jitter and drift arms have to beat.
-#
-# `constant` displaces every frame by the same offset. Its levels carry a
-# fractional part deliberately: an integer shift lands on the pixel grid and
-# barely interpolates, so a control at 2.0 px would understate the cost,
-# while at 2.5 px the interpolation is at its worst.
-#
-# `constant` alone is not enough, and the first run of this sweep showed why.
-# Motion correction registers each frame to the stack's own mean, which a
-# constant offset displaces identically, so correction detects nothing and
-# the offset survives into the detections. Past the 5 px centroid matching
-# radius nothing matches, both detectors collapse to the same value, and the
-# arm reports the radius rather than the blur -- while its logged recovery
-# reads 99%, because the residual is measured against the displaced mean too.
-# Only the two levels below the radius were usable, and the 8.5 px point was
-# briefly read as evidence against the jitter arm.
-#
-# `roundtrip` has no such ceiling. It applies an arm's own displacement
-# forwards and then backwards: the same two resamplings with the same
-# subpixel phases, no motion left, and the frames back on the original
-# coordinates, so the ground truth still describes them at any amplitude.
-#
-# ONE PER MOTION ARM, not one shared. Jitter draws independent per-frame
-# offsets and drift a ramp along one direction, and at the same seed the two
-# are uncorrelated (|r| < 0.02 measured), so a drift round trip prices
-# nothing about the jitter arm. It also matters for the error bars: the same
-# seed gives an arm and a round trip of its own displacement the identical
-# shifts, so subtracting within a seed cancels the draw -- the dominant
-# nuisance here, since how much damage a given sequence does varies far
-# more between draws than between conditions. Pairing against the wrong
-# control cancels nothing and still shrinks a three-seed range by chance,
-# which made an 8 px jitter row look settled at a tenth of its real noise.
-#
-# Levels match the amplitudes that matter: 4 px, where Cellpose unexpectedly
-# improves, and 8 px, where the drift finding lives, with 16 px to bound both.
+# Two control arms, because injecting motion and then correcting it
+# resamples every frame twice, and that alone costs a correlation map more
+# than a time average. `constant` displaces every frame alike; `roundtrip`
+# applies an arm's own displacement forwards then backwards. Each motion arm
+# needs its OWN round trip -- jitter and drift are uncorrelated at the same
+# seed, so one cannot price the other. `constant` is only readable below the
+# 5 px matching radius. docs/experiments.md has the full argument and how to
+# read an arm against its control.
 #
 # 3 zero + 2 components x 7 amplitudes x 3 seeds + 3 constant x 3 seeds
-# + 2 round trips x 3 amplitudes x 3 seeds = 72 tasks, indices 0-71. The
-# first 63 are already run, so the jitter round trip is indices 63-71:
-#
-#   sbatch.tinygpu --array=63-71 jobs/run_motion.sh
+# + 2 round trips x 3 amplitudes x 3 seeds = 72 tasks, indices 0-71.
 #
 # No --mem: TinyGPU allocates RAM per GPU and rejects the flag.
 #
@@ -96,7 +48,6 @@
 #
 #   python -c "from src.logger import rebuild_experiments_csv as r; r()"
 #   python scripts/analyse_perturbation.py
-
 set -euo pipefail
 
 SERIES="${MOTION_SERIES:-02.00}"
@@ -164,11 +115,8 @@ module load python/3.12-conda
 
 export NEUROSEG_DATA="${WORK}/neuroseg/data"
 export NEUROSEG_OUTPUT="${WORK}/neuroseg/output"
-# Create it rather than assume it exists. docs/cluster.md says to make it by
-# hand once, so every job quietly depended on that having been done -- and on
-# $WORK being reachable at the moment the task starts. Three tasks died 28
-# seconds in with a bare "No such file or directory" when nodes came back
-# from maintenance before the filesystem was ready.
+# Create it rather than assume it exists: $WORK is not always reachable the
+# moment a task starts, and the failure is a bare "No such file or directory".
 mkdir -p "${NEUROSEG_OUTPUT}"
 
 cd "${WORK}/neuroseg/code"
