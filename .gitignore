@@ -29,3 +29,8 @@ STATUS.md
 
 # Course material, not project code
 BIMAP SS26 - Kickoff.pdf
+
+# Build artefacts
+*.egg-info/
+build/
+dist/

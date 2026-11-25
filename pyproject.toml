@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuroseg"
+version = "0.1.0"
+description = "Where the evidence for a neuron comes from in calcium imaging"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dynamic = ["dependencies"]
+
+# requirements.txt stays the single source of truth. It is what README.md
+# and REPRODUCE.md tell people to install, and its comments explain why
+# cellpose and torch are pinned where they are and why the neurofinder
+# package cannot be installed at all. Reading it here keeps the two from
+# drifting apart.
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+# `src` and `scripts` are the import roots the whole project already uses,
+# including every test. Install with `pip install -e .`: that puts the
+# repository on the path, which is what the code assumes, rather than
+# copying two generically named packages into site-packages.
+[tool.setuptools]
+packages = ["src", "src.segment", "scripts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

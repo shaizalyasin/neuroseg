@@ -17,10 +17,12 @@ anywhere from a day on a GPU cluster to a week on CPU.
 git clone https://github.com/shaizalyasin/neuroseg.git
 cd neuroseg
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt                    # or: pip install -e .
 ```
 
-Python 3.11 or 3.12.
+Python 3.11 or 3.12. `pip install -e .` installs the same pinned versions —
+`pyproject.toml` reads them from `requirements.txt` — and additionally puts
+the repository on the path, so the commands below work from any directory.
 
 ```bash
 python scripts/analyse_hypotheses.py  --neurons experiments/neurons   # H1, activity slopes
