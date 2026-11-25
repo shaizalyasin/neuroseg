@@ -204,4 +204,7 @@ and recall. `docs/experiments.md` sets this out in full.
 - **Run UIDs**, which carry a timestamp and SLURM job id so concurrent jobs
   cannot collide.
 
+The denoiser is pinned: `setup_denoiser.sh` checks out DeepCAD-RT at
+`0f53a5e`, the commit H2a's movies came from.
+
 Tier 1 is deterministic and should match the table above exactly.

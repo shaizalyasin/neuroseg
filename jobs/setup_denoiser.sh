@@ -51,8 +51,11 @@ set -euo pipefail
 VENV="${DENOISE_VENV:-${WORK}/neuroseg/denoise-venv}"
 SOURCE="${DENOISE_SOURCE:-${WORK}/neuroseg/DeepCAD-RT}"
 REPO="${DENOISE_REPO:-https://github.com/cabooster/DeepCAD-RT}"
-# The commit H2a's denoised movies were produced with. See the pin below.
-REF="${DENOISE_REF:-}"
+# The commit H2a's denoised movies were produced with. `master` moving would
+# change what H2a measured without changing anything in this repository, and
+# H2a's result is a negative one -- "the denoiser destroyed the evidence" is
+# only checkable against the denoiser that did it.
+REF="${DENOISE_REF:-0f53a5e09b4355d03b5ab2d9923b6caa96ddd643}"
 # The importable root inside the clone: `deepcad` sits directly under it.
 PACKAGE_ROOT="${SOURCE}/DeepCAD_RT_pytorch"
 
