@@ -77,6 +77,16 @@ def parse_args():
                              "the reported result")
     parser.add_argument("--metric", default="f1_centroid",
                         help="Metric for H1 (default f1_centroid)")
+    # Without this, "newest run per (series, method)" silently reaches into
+    # another experiment. H2a and H2b run the same methods on the same
+    # recordings and log later, so H1's baselines were being replaced by
+    # scores from deliberately altered movies while fusion kept its own --
+    # which inverted the headline result with nothing in the output to say
+    # so. The same mistake cost 02.00 its max-projection table once already.
+    parser.add_argument("--hypothesis", default="h1",
+                        help="Only read runs logged under this hypothesis. "
+                             "Pass an empty string to pool every run, which "
+                             "mixes perturbed and unperturbed arms")
     parser.add_argument("--neurons", default=None,
                         help="Directory of neurons_<series>.csv "
                              "(default: the output root)")
@@ -541,12 +551,31 @@ def main():
               file=sys.stderr)
         return 1
 
+    pooled = len(records)
+    if args.hypothesis:
+        records = [r for r in records
+                   if (r.get("hypothesis") or "") == args.hypothesis]
+        if not records:
+            print(f"No runs logged under hypothesis {args.hypothesis!r}. "
+                  f"The log holds "
+                  + ", ".join(sorted({(r.get("hypothesis") or "?")
+                                      for r in load_runs()})),
+                  file=sys.stderr)
+            return 1
+
     table = latest_by_series_and_method(records, args.metric)
     for series in exclude:
         table.pop(series, None)
 
     print(f"Metric for H1: {args.metric}")
-    print(f"{len(records)} logged run(s), {len(table)} series with scores")
+    if args.hypothesis:
+        print(f"{len(records)} run(s) under hypothesis {args.hypothesis!r}, "
+              f"of {pooled} in the log; {len(table)} series with scores")
+    else:
+        print(f"{pooled} logged run(s) POOLED ACROSS HYPOTHESES, "
+              f"{len(table)} series with scores")
+        print("  Perturbed and unperturbed arms are mixed. Not a reportable "
+              "result.")
     for series in sorted(exclude):
         reason = exclusion_reason(series)
         print(f"Excluding {series}"

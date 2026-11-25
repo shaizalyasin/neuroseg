@@ -179,3 +179,47 @@ class TestStandardised:
     def test_order_is_preserved(self):
         out = standardised([5.0, 1.0, 3.0])
         assert out[0] > out[2] > out[1]
+
+
+class TestTheMeanHalfComesFromTheRightExperiment:
+    """H3 spans two experiments: the max-projection runs are logged under
+    h3, and the mean-projection half comes from h1. H2a and H2b also log a
+    mean projection, on the same recordings, later -- so the newest table
+    for (series, mean) is a deliberately altered movie unless the records
+    are filtered before the index is built.
+
+    Getting this wrong compares a max projection against a denoised movie
+    and calls the difference a projection effect.
+    """
+
+    @staticmethod
+    def run(series, method, projection, hypothesis, timestamp):
+        return {"uid": f"{timestamp}-{method}", "dataset": series,
+                "method": method, "projection": projection,
+                "hypothesis": hypothesis, "timestamp": timestamp}
+
+    def records(self):
+        return [
+            self.run("00.00", "cellpose", "mean", "h1", "2026-11-01T10:00"),
+            self.run("00.00", "cellpose", "max", "h3", "2026-11-05T10:00"),
+            self.run("00.00", "cellpose", "mean", "h2a", "2026-11-25T10:00"),
+        ]
+
+    def test_filtering_keeps_the_h1_mean_run(self):
+        kept = [r for r in self.records()
+                if r["hypothesis"] in {"h1", "h3"}]
+        index = runs_by_projection(kept)
+        means = [e for e in index.values() if e["projection"] == "mean"]
+        assert len(means) == 1
+        assert means[0]["timestamp"] == "2026-11-01T10:00"
+
+    def test_without_filtering_a_later_experiment_adds_a_second_mean(self):
+        index = runs_by_projection(self.records())
+        means = [e for e in index.values() if e["projection"] == "mean"]
+        assert len(means) == 2
+
+    def test_both_projections_survive_the_filter(self):
+        kept = [r for r in self.records()
+                if r["hypothesis"] in {"h1", "h3"}]
+        found = {e["projection"] for e in runs_by_projection(kept).values()}
+        assert found == {"mean", "max"}

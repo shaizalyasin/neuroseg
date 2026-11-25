@@ -631,3 +631,58 @@ class TestNoiseControl:
     def test_noise_is_among_the_predictors(self):
         from scripts.check_evidence import NOISE_CONTROL, PREDICTORS
         assert NOISE_CONTROL in dict(PREDICTORS)
+
+
+class TestRunsFromOtherExperimentsStayOut:
+    """The log spans four experiments that run the same methods on the same
+    recordings. `latest_by_series_and_method` keeps the newest run per
+    (series, method) and knows nothing about which experiment it came from,
+    so without a filter upstream H1's baselines get replaced by whichever
+    array logged last.
+
+    That is not hypothetical. H2a's denoised arm scored cellpose 0.282 and
+    correlation 0.056 on 00.00 against H1's 0.577 and 0.304, while fusion
+    kept its own value because H2a never ran fusion -- which turned "fusion
+    does not beat the better single detector" into "fusion wins on 17 of
+    18", with nothing in the output to show it.
+    """
+
+    @staticmethod
+    def run(series, method, f1, hypothesis, timestamp):
+        return {"uid": f"{timestamp}-{method}", "dataset": series,
+                "method": method, "hypothesis": hypothesis,
+                "timestamp": timestamp, "f1_centroid": f1}
+
+    def records(self):
+        return [
+            self.run("00.00", "cellpose", 0.577, "h1", "2026-11-01T10:00"),
+            self.run("00.00", "correlation", 0.304, "h1", "2026-11-01T10:00"),
+            self.run("00.00", "fusion_channels", 0.613, "h1",
+                     "2026-11-01T10:00"),
+            # Later, a different experiment, same methods, same recording.
+            self.run("00.00", "cellpose", 0.282, "h2a", "2026-11-25T10:00"),
+            self.run("00.00", "correlation", 0.056, "h2a",
+                     "2026-11-25T10:00"),
+        ]
+
+    def test_pooling_every_run_takes_the_newest_experiment(self):
+        """The behaviour that caused the bug, pinned so the filter is shown
+        to be what prevents it rather than something else."""
+        table = latest_by_series_and_method(self.records(), "f1_centroid")
+        assert table["00.00"]["cellpose"] == 0.282
+
+    def test_filtering_first_restores_the_experiment_s_own_runs(self):
+        kept = [r for r in self.records() if r["hypothesis"] == "h1"]
+        table = latest_by_series_and_method(kept, "f1_centroid")
+        assert table["00.00"]["cellpose"] == 0.577
+        assert table["00.00"]["correlation"] == 0.304
+        assert table["00.00"]["fusion_channels"] == 0.613
+
+    def test_a_rerun_within_the_experiment_still_wins(self):
+        """Filtering must not freeze the first run: a later H1 run of the
+        same recording is still the current one."""
+        records = self.records() + [
+            self.run("00.00", "cellpose", 0.590, "h1", "2026-11-10T10:00")]
+        kept = [r for r in records if r["hypothesis"] == "h1"]
+        table = latest_by_series_and_method(kept, "f1_centroid")
+        assert table["00.00"]["cellpose"] == 0.590

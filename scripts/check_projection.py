@@ -78,6 +78,17 @@ def parse_args():
                              "(default: the output root)")
     parser.add_argument("--bootstrap", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=0)
+    # The comparison spans two experiments: the max-projection runs are
+    # logged under h3, the mean-projection half comes from h1. Everything
+    # else that logs a mean projection -- H2a's denoised arm, H2b's motion
+    # sweep -- ran later on the same recordings, so without this the newest
+    # table for (series, mean) is a deliberately altered movie and the
+    # result is a comparison with the perturbation rather than with the
+    # projection.
+    parser.add_argument("--hypothesis", nargs="*", default=["h1", "h3"],
+                        help="Only read runs logged under these hypotheses. "
+                             "Pass nothing to pool every run, which mixes "
+                             "perturbed arms into the mean-projection half")
     return parser.parse_args()
 
 
@@ -156,7 +167,18 @@ def main():
     exclude = set(args.exclude)
 
     directory = Path(args.neurons) if args.neurons else output_root()
-    tables = tables_by_projection(load_runs(), directory, exclude)
+    records = load_runs()
+    wanted = set(args.hypothesis)
+    if wanted:
+        kept = [r for r in records
+                if (r.get("hypothesis") or "") in wanted]
+        print(f"Reading {len(kept)} run(s) under "
+              f"{', '.join(sorted(wanted))}, of {len(records)} in the log")
+        records = kept
+    else:
+        print(f"Pooling all {len(records)} runs ACROSS HYPOTHESES. "
+              "Perturbed arms are mixed in; not a reportable result.")
+    tables = tables_by_projection(records, directory, exclude)
     if not tables:
         print("No per-neuron table could be matched to a projection. Run "
               "jobs/run_projection.sh, then analyse_neurons.py.",
