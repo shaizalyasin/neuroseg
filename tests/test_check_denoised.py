@@ -15,9 +15,10 @@ produced again.
 import numpy as np
 import pytest
 
-from scripts.check_denoised import (FLAT_CONTRAST, SATURATION_MARGIN,
-                                    describe, trace_correlation,
-                                    verdict)
+from scripts.check_denoised import (FLAT_CONTRAST, KEPT_SEPARATION,
+                                    SATURATION_MARGIN, describe,
+                                    evidence_separation,
+                                    trace_correlation, verdict)
 
 
 @pytest.fixture
@@ -193,3 +194,98 @@ class TestDisagreementAloneIsNotDamage:
         denoised = rng.normal(100.0, 0.5, (60, 12, 12))
         verdict([result("00.00", raw, denoised)])
         assert "Traces disagree" in capsys.readouterr().out
+
+
+def synthetic_field(seed=0, shape=(120, 64, 64), centres=((18, 18), (44, 44))):
+    """Background noise plus patches whose pixels share a time course.
+
+    The minimum that makes a neighbour-correlation map meaningful: inside a
+    patch neighbouring pixels rise and fall together, outside they do not.
+    """
+    rng = np.random.default_rng(seed)
+    frames, height, width = shape
+    stack = rng.normal(100.0, 20.0, shape)
+    regions = []
+    for cy, cx in centres:
+        ys, xs = np.mgrid[cy - 4:cy + 5, cx - 4:cx + 5]
+        coords = np.stack([ys.ravel(), xs.ravel()], axis=1)
+        regions.append(coords)
+        stack[:, coords[:, 0], coords[:, 1]] += rng.normal(0, 60, frames)[:, None]
+    return stack, regions, (height, width)
+
+
+class TestEvidenceSeparation:
+    """The decisive measurement: not whether the movie changed, but whether
+    the quantity the temporal detector thresholds still distinguishes a
+    neuron from background."""
+
+    def test_neurons_separate_from_background(self):
+        stack, regions, shape = synthetic_field()
+        result = evidence_separation(stack, regions, shape)
+        assert result["inside"] > result["outside"]
+        assert result["separation"] > 2.0
+
+    def test_spatial_smoothing_collapses_the_separation(self):
+        """The failure this exists to catch. Smoothing in space makes
+        neighbouring traces alike everywhere, so the map rises towards 1
+        and stops distinguishing anything -- while still looking like a
+        sensible movie by every other measure."""
+        from scipy.ndimage import gaussian_filter
+        stack, regions, shape = synthetic_field()
+        smoothed = gaussian_filter(stack, sigma=(2, 3, 3))
+        before = evidence_separation(stack, regions, shape)
+        after = evidence_separation(smoothed, regions, shape)
+        assert after["outside"] > 0.5 > before["outside"]
+        assert after["separation"] < KEPT_SEPARATION * before["separation"]
+
+    def test_no_labelled_pixels_gives_nothing_rather_than_zero(self):
+        stack, _, shape = synthetic_field()
+        assert evidence_separation(stack, [], shape) is None
+
+    def test_everything_labelled_gives_nothing(self):
+        """With no background there is no separation to measure, and the
+        difference of a set with the empty set is not zero."""
+        stack, _, shape = synthetic_field()
+        ys, xs = np.mgrid[0:shape[0], 0:shape[1]]
+        whole = [np.stack([ys.ravel(), xs.ravel()], axis=1)]
+        assert evidence_separation(stack, whole, shape) is None
+
+
+class TestVerdictOnTheMap:
+
+    @staticmethod
+    def with_maps(before, after):
+        rng = np.random.default_rng(0)
+        movie = rng.normal(100.0, 20.0, (30, 8, 8))
+        return {"series": "00.00", "raw": describe(movie),
+                "denoised": describe(movie), "agreement": 1.0,
+                "ceiling_raw_level": float("nan"),
+                "maps": {"raw": {"separation": before, "inside": 0.6,
+                                 "outside": 0.0, "gap": 0.6, "spread": 0.1},
+                         "denoised": {"separation": after, "inside": 0.9,
+                                      "outside": 0.8, "gap": 0.1,
+                                      "spread": 0.1}}}
+
+    def test_a_flattened_map_is_reported(self, capsys):
+        verdict([self.with_maps(4.7, 1.3)])
+        assert "no longer separates" in capsys.readouterr().out
+
+    def test_an_improved_map_is_reported_as_the_premise_holding(self, capsys):
+        verdict([self.with_maps(3.0, 4.1)])
+        assert "separates neurons BETTER" in capsys.readouterr().out
+
+    def test_a_held_map_is_neither(self, capsys):
+        out_text = capsys
+        verdict([self.with_maps(3.0, 2.9)])
+        out = out_text.readouterr().out
+        assert "no longer separates" not in out
+        assert "BETTER" not in out
+
+    def test_a_missing_map_is_not_treated_as_flat(self, capsys):
+        """--skip-map leaves no map, and absent must not read as destroyed."""
+        rng = np.random.default_rng(0)
+        movie = rng.normal(100.0, 20.0, (30, 8, 8))
+        verdict([{"series": "00.00", "raw": describe(movie),
+                  "denoised": describe(movie), "agreement": 1.0,
+                  "ceiling_raw_level": float("nan"), "maps": {}}])
+        assert "no longer separates" not in capsys.readouterr().out

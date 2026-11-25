@@ -60,6 +60,10 @@ WRAPPED_FRACTION = 1e-4
 # noise-dominated pixel SHOULD disagree. Only treat disagreement as damage
 # when the denoised movie also lost most of its temporal range.
 KEPT_CONTRAST = 0.25
+# How much of the raw map's neuron-to-background separation has to
+# survive. Below this the map is flat enough that a quantile
+# threshold on it is choosing pixels at random.
+KEPT_SEPARATION = 0.5
 
 
 def parse_args():
@@ -71,6 +75,10 @@ def parse_args():
     parser.add_argument("--root", default=None,
                         help="Where denoised_<series>.tif lives "
                              "(default: <output root>/denoise)")
+    parser.add_argument("--skip-map", action="store_true",
+                        help="Leave out the neighbour-correlation "
+                             "comparison, which is the slow part and the "
+                             "only one that needs the labels")
     return parser.parse_args()
 
 
@@ -104,6 +112,47 @@ def describe(stack, ceiling=None):
     }
 
 
+def evidence_separation(stack, regions, shape):
+    """Does the neighbour-correlation map still tell neurons from background?
+
+    The decisive measurement, because it is the quantity the temporal
+    detector actually thresholds. Contrast and trace correlation say
+    something changed; this says whether what changed was the evidence.
+
+    A denoiser that smooths spatially as well as temporally makes every
+    pixel's trace resemble its neighbours', so the map rises towards 1
+    everywhere and flattens. The level looks fine, the traces look
+    plausible, and a quantile threshold on a flat map selects essentially
+    arbitrary pixels -- which is a score of nearly zero with nothing in the
+    logs to explain it.
+
+    Computed on the stack rather than on dF/F. Pearson correlation between
+    two pixels is invariant to rescaling either of them, so the per-pixel
+    division dF/F performs does not move this; the sliding baseline does,
+    but it is the same operation on both arms, so the comparison stays
+    like for like.
+    """
+    from src.segment.correlation import compute_correlation_map
+
+    corr = compute_correlation_map(np.asarray(stack, dtype=np.float32))
+    mask = np.zeros(shape, dtype=bool)
+    for coords in regions:
+        coords = np.asarray(coords)
+        if coords.size:
+            mask[coords[:, 0].astype(int), coords[:, 1].astype(int)] = True
+    if not mask.any() or mask.all():
+        return None
+
+    inside = float(corr[mask].mean())
+    outside = float(corr[~mask].mean())
+    # Scaled by the map's own spread, so a map that is merely shifted is
+    # not mistaken for one that has lost its structure.
+    spread = float(corr.std())
+    return {"inside": inside, "outside": outside, "gap": inside - outside,
+            "spread": spread,
+            "separation": (inside - outside) / spread if spread else 0.0}
+
+
 def trace_correlation(left, right):
     """Mean per-pixel correlation between the two movies' time series.
 
@@ -123,8 +172,8 @@ def trace_correlation(left, right):
     return float(((a * b).sum(axis=0)[valid] / denominator[valid]).mean())
 
 
-def check(series, root, frames):
-    raw, _, _ = load_neurofinder(series, max_frames=frames)
+def check(series, root, frames, skip_map=False):
+    raw, regions, _ = load_neurofinder(series, max_frames=frames)
     target = Path(root) / f"denoised_{series}.tif"
     if not target.is_file():
         print(f"  {series}: no denoised movie at {target}")
@@ -172,8 +221,24 @@ def check(series, root, frames):
             print(f"  voxels on the ceiling are {where_raw:.1f} in the raw "
                   f"movie, against a mean of {before['mean']:.1f}")
 
+    maps = {}
+    if not skip_map:
+        for name, stack in (("raw", raw[:n]), ("denoised", denoised[:n])):
+            maps[name] = evidence_separation(stack, regions, raw.shape[1:])
+        if maps["raw"] and maps["denoised"]:
+            print(f"\n  Neighbour-correlation map, the quantity the temporal"
+                  f" detector thresholds")
+            print(f"  {'':<10}{'in neurons':>13}{'background':>13}"
+                  f"{'gap':>9}{'spread':>9}{'gap/spread':>12}")
+            for name in ("raw", "denoised"):
+                m = maps[name]
+                print(f"  {name:<10}{m['inside']:>13.4f}"
+                      f"{m['outside']:>13.4f}{m['gap']:>9.4f}"
+                      f"{m['spread']:>9.4f}{m['separation']:>12.2f}")
+
     return {"series": series, "raw": before, "denoised": after,
-            "agreement": agreement, "ceiling_raw_level": where_raw}
+            "agreement": agreement, "ceiling_raw_level": where_raw,
+            "maps": maps}
 
 
 def verdict(results):
@@ -228,7 +293,36 @@ def verdict(results):
               "losing the range with it\n  means the signal went too. "
               "Rescaling cannot recover this; it needs\n  different "
               "training settings.")
-    if not (wrapped or flat or rescaled or smoothed):
+    # The decisive one, when it was computed. Everything above says the
+    # movie changed; this says whether the evidence survived.
+    flattened, improved = [], []
+    for r in results:
+        maps = r.get("maps") or {}
+        if not (maps.get("raw") and maps.get("denoised")):
+            continue
+        before, after = maps["raw"]["separation"], maps["denoised"]["separation"]
+        if after < KEPT_SEPARATION * before:
+            flattened.append(f"{r['series']} ({before:.2f} -> {after:.2f})")
+        elif after > before:
+            improved.append(f"{r['series']} ({before:.2f} -> {after:.2f})")
+
+    if flattened:
+        print("  The correlation map no longer separates neurons from "
+              "background:\n  " + ", ".join(flattened))
+        print("  This is the quantity the temporal detector thresholds, so "
+              "its score\n  is not measuring evidence any more. A denoiser "
+              "that smooths in space\n  as well as time does exactly this: "
+              "neighbouring traces become alike,\n  the map rises towards 1 "
+              "everywhere, and a quantile threshold on a\n  flat map picks "
+              "arbitrary pixels.")
+    if improved:
+        print("  The correlation map separates neurons BETTER after "
+              "denoising:\n  " + ", ".join(improved))
+        print("  That is H2a's premise holding. A lower score with this "
+              "improving\n  points at the threshold or the region filter, "
+              "not at the evidence.")
+
+    if not (wrapped or flat or rescaled or smoothed or flattened):
         print("  Level, contrast and trace shape all survive. A score change")
         print("  between the arms is about the denoising, not about the")
         print("  movie having been altered in some other way.")
@@ -244,7 +338,8 @@ def main():
     print("  Is the denoised movie still the same recording?")
     print("=" * 76)
     print(f"  reading {root}")
-    results = [check(series, root, args.frames) for series in args.series]
+    results = [check(series, root, args.frames, skip_map=args.skip_map)
+               for series in args.series]
     verdict(results)
     return 0
 
