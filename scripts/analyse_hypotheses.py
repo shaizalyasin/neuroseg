@@ -124,6 +124,24 @@ def describe(label, values, args, width=34):
           f"  n={len(values)}")
 
 
+def runs_for_hypothesis(records, hypothesis):
+    """The subset of the log belonging to one experiment.
+
+    `latest_by_series_and_method` below keeps the newest run per series, so
+    anything reaching it must already be narrowed to one experiment. Without
+    that, H2a's deliberately degraded arms are simply the most recent runs
+    for their recordings and silently become the baselines -- which inverted
+    H1's headline result once, with nothing in the output to say so.
+
+    An empty or absent `hypothesis` pools everything, which only an explicit
+    flag should ask for.
+    """
+    if not hypothesis:
+        return list(records)
+    wanted = {hypothesis} if isinstance(hypothesis, str) else set(hypothesis)
+    return [r for r in records if (r.get("hypothesis") or "") in wanted]
+
+
 def latest_by_series_and_method(records, metric):
     """The newest run per (series, method).
 
@@ -263,17 +281,24 @@ def series_by_run(records):
     return index
 
 
-def load_neuron_tables(directory, exclude, records):
+def load_neuron_tables(directory, exclude, records, all_records=None):
     """Newest per-neuron table per series.
 
     Tables accumulate: every run of every pipeline version leaves one behind,
     named by run group. Pooling all of them averages a recording's old
     numbers with its current ones, so only the newest table for each series
     is kept.
+
+    `records` is already narrowed to one hypothesis, so most of the tables
+    skipped here belong to the others and are skipped on purpose. Pass
+    `all_records` to tell those apart from a table whose run is missing from
+    the log entirely, which is the only case worth warning about.
     """
     index = series_by_run(records)
+    other = series_by_run(all_records) if all_records else {}
     newest = {}
-    unknown = []
+    elsewhere = 0
+    orphaned = []
 
     for path in sorted(Path(directory).glob("neurons_*.csv")):
         group = path.stem[len("neurons_"):]
@@ -282,18 +307,24 @@ def load_neuron_tables(directory, exclude, records):
         elif group in exclude or group.count(".") == 1:
             # A table named directly after a series, from an older naming.
             series, timestamp = group, ""
+        elif group in other:
+            elsewhere += 1
+            continue
         else:
-            unknown.append(path.name)
+            orphaned.append(path.name)
             continue
         if series in exclude:
             continue
         if series not in newest or timestamp >= newest[series][0]:
             newest[series] = (timestamp, path)
 
-    if unknown:
-        print(f"  Ignoring {len(unknown)} table(s) with no matching logged "
-              f"run: {', '.join(unknown[:3])}"
-              f"{' ...' if len(unknown) > 3 else ''}")
+    if elsewhere:
+        print(f"  Skipping {elsewhere} table(s) belonging to runs under "
+              f"another hypothesis")
+    if orphaned:
+        print(f"  WARNING: {len(orphaned)} table(s) have no logged run at "
+              f"all: {', '.join(orphaned[:3])}"
+              f"{' ...' if len(orphaned) > 3 else ''}")
 
     tables = {}
     for series, (_, path) in sorted(newest.items()):
@@ -551,15 +582,15 @@ def main():
               file=sys.stderr)
         return 1
 
+    all_records = records
     pooled = len(records)
     if args.hypothesis:
-        records = [r for r in records
-                   if (r.get("hypothesis") or "") == args.hypothesis]
+        records = runs_for_hypothesis(records, args.hypothesis)
         if not records:
             print(f"No runs logged under hypothesis {args.hypothesis!r}. "
                   f"The log holds "
                   + ", ".join(sorted({(r.get("hypothesis") or "?")
-                                      for r in load_runs()})),
+                                      for r in all_records})),
                   file=sys.stderr)
             return 1
 
@@ -592,7 +623,8 @@ def main():
     report_h1(table, args)
 
     directory = Path(args.neurons) if args.neurons else output_root()
-    report_h3(load_neuron_tables(directory, exclude, records), args)
+    report_h3(load_neuron_tables(directory, exclude, records, all_records),
+              args)
 
     print("\n" + "=" * 72)
     return 0

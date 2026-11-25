@@ -52,7 +52,8 @@ from src.logger import load_runs
 from src.splits import SATURATED_METRIC_SERIES, exclusion_reason
 from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION,
                                         bootstrap_ci,
-                                        latest_by_series_and_method)
+                                        latest_by_series_and_method,
+                                        runs_for_hypothesis)
 
 # Centroid matching is the lenient criterion and the denominator throughout.
 LENIENT = "f1_centroid"
@@ -116,9 +117,8 @@ def sign_test(differences):
 
 def tables(records, hypothesis, exclude):
     """One {series: {method: value}} table per metric, newest run per pair."""
-    kept = [r for r in records
-            if (r.get("hypothesis") or "") == hypothesis
-            and r.get("dataset") not in exclude]
+    kept = [r for r in runs_for_hypothesis(records, hypothesis)
+            if r.get("dataset") not in exclude]
     return {metric: latest_by_series_and_method(kept, metric)
             for metric in (LENIENT,) + STRICT + PIXEL_RATES}
 

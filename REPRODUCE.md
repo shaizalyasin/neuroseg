@@ -3,8 +3,8 @@
 Two levels, costing very different amounts.
 
 **Tier 1 verifies every number in the report** from the experiment log
-committed here. Five commands, about five minutes, no data download. Start
-here — it is the level that checks the claims.
+committed here. Six commands and the test suite, about five minutes, no
+data download. Start here — it is the level that checks the claims.
 
 **Tier 2 regenerates that log** from the raw recordings. ~20 GB of data and
 anywhere from a day on a GPU cluster to a week on CPU.
@@ -60,6 +60,8 @@ exclude and why.
 | **H2b** jitter excess over its control at 4 px | +11.7%, noise 3.3% |
 | **H2b** drift excess over its control at 4 px | +11.5%, noise 4.6% |
 | **H2a** difference of the two gains | −0.094 [−0.222, +0.020], p = 0.48 |
+| **H1** events/neuron/1000 frames → temporal F1 | r = +0.734, p = 0.0005; partial r = +0.750 |
+| **H1** fraction of silent neurons → fusion gain | r = −0.610, p = 0.0072; partial r = −0.647 |
 
 Three intervals contain zero. In each case that is the result, not a
 failure. `scripts/check_denoised.py` measures why H2a came out that way.

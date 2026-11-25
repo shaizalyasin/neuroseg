@@ -27,6 +27,7 @@ Reported on 18 recordings; the analyses name the one they exclude and why.
 |---|---|
 | Does fusing the two kinds of evidence detect more neurons? | Not reliably — **+0.020 F1 [−0.012, +0.052]** over the better single detector, better on 10 of 18. It does help on the four held-out labs: **+0.114 [+0.084, +0.164]**, 4 of 4. |
 | Are the two detectors redundant, then? | No. Requiring shape overlap rather than proximity, the correlation map keeps **44.9%** of its score against Cellpose's **81.2%**. Temporal evidence localises neurons; morphological evidence delineates them. |
+| When is temporal evidence worth reading at all? | When the recording contains events to read. Observed events per neuron per 1000 frames predicts the temporal detector's F1 at **r = +0.73** (p = 0.0005), and still does with trace noise partialled out (**+0.75**), so it is activity rather than image quality. Recording length alone does not (r = +0.46). |
 | Is Cellpose's bias towards active neurons intrinsic? | No — it is inherited from the projection it reads. A more activity-sensitive projection makes it **+0.369 [+0.228, +0.548]** more biased, on 18 of 18, while the temporal detector moves by exactly **+0.000**. |
 | Does motion damage the two differently? | Motion costs the temporal detector more under both components (**+11.7%** jitter, **+11.5%** drift at 4 px, above a resampling control), but jitter and drift do not separate as predicted. |
 | Does denoising help the temporal detector specifically? | Not answered. The denoiser raised background neighbour-correlation from **0.03 to 0.81**, flattening the map the temporal detector reads. Measured directly with `scripts/check_denoised.py` rather than inferred from the score drop. |
@@ -191,6 +192,7 @@ neuroseg/
 │   ├── preflight.py            # check everything before queueing jobs
 │   ├── analyse_hypotheses.py   # fusion, and activity slopes
 │   ├── analyse_division.py     # what survives when shape counts
+│   ├── check_evidence.py       # what predicts the temporal detector
 │   ├── check_projection.py     # where the activity bias comes from
 │   ├── analyse_perturbation.py # the motion sweep
 │   ├── denoise.py              # train a denoiser, write the movie

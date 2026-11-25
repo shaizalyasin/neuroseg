@@ -33,9 +33,9 @@ from src.logger import load_runs
 from src.segment.correlation import (QUANTILE_PERCENTILE, quantile_threshold,
                                      segment_correlation)
 from src.splits import SATURATED_METRIC_SERIES, lab_of
-from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION,
-                                        best_single,
-                                        latest_by_series_and_method)
+from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION, best_single,
+                                        latest_by_series_and_method,
+                                        runs_for_hypothesis)
 from scripts.check_evidence import pearson
 
 # Each proxy is computable from a recording alone. Named so the sign of the
@@ -62,6 +62,12 @@ def parse_args():
         description="Look for a label-free predictor of fusion gain")
     parser.add_argument("--exclude", nargs="*",
                         default=list(SATURATED_METRIC_SERIES))
+    # Without this the newest run for a series wins whichever experiment
+    # produced it, so a perturbed arm can stand in for the baseline.
+    parser.add_argument("--hypothesis", default="h1",
+                        help="Only read runs logged under this hypothesis. "
+                             "Pass an empty string to pool every run, which "
+                             "mixes perturbed and unperturbed arms")
     parser.add_argument("--maps", default=None)
     parser.add_argument("--percentile", type=float,
                         default=QUANTILE_PERCENTILE)
@@ -173,7 +179,12 @@ def main():
     exclude = set(args.exclude)
 
     directory = Path(args.maps) if args.maps else output_root() / "maps"
-    scores = latest_by_series_and_method(load_runs(), args.metric)
+    records = runs_for_hypothesis(load_runs(), args.hypothesis)
+    if not records:
+        print(f"No runs logged under hypothesis {args.hypothesis!r}.",
+              file=sys.stderr)
+        return 1
+    scores = latest_by_series_and_method(records, args.metric)
 
     rows = {}
     for series in sorted(scores):

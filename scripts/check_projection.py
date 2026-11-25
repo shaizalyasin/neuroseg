@@ -53,7 +53,8 @@ from src.activity import logistic_bias
 from src.config import output_root, warn_if_paths_unset
 from src.logger import load_runs
 from src.splits import SATURATED_METRIC_SERIES, label_protocol
-from scripts.analyse_hypotheses import as_bool, bootstrap_ci
+from scripts.analyse_hypotheses import (as_bool, bootstrap_ci,
+                                        runs_for_hypothesis)
 
 MEASURE = "n_events"
 PROJECTIONS = ("mean", "max")
@@ -170,8 +171,7 @@ def main():
     records = load_runs()
     wanted = set(args.hypothesis)
     if wanted:
-        kept = [r for r in records
-                if (r.get("hypothesis") or "") in wanted]
+        kept = runs_for_hypothesis(records, wanted)
         print(f"Reading {len(kept)} run(s) under "
               f"{', '.join(sorted(wanted))}, of {len(records)} in the log")
         records = kept

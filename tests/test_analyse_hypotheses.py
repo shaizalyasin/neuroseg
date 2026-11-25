@@ -6,6 +6,8 @@ quietly too narrow, or a logistic slope fitted on the wrong column, would
 otherwise look like a result.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -20,7 +22,8 @@ from scripts.analyse_hypotheses import (ACTIVITY_BINS, BASELINES,
                                         latest_by_series_and_method,
                                         load_neuron_tables, series_by_run,
                                         paired_differences,
-                                        recall_by_activity, split_of)
+                                        recall_by_activity,
+                                        runs_for_hypothesis, split_of)
 
 
 def run(series, method, f1, timestamp="2026-11-01T00:00:00+00:00"):
@@ -398,7 +401,32 @@ class TestLoadNeuronTables:
         write_table(tmp_path, "orphan-run", [1, 2], ["True", "False"])
         tables = load_neuron_tables(tmp_path, set(), [])
         assert tables == {}
-        assert "no matching logged run" in capsys.readouterr().out
+        assert "no logged run at all" in capsys.readouterr().out
+
+    def test_a_table_from_another_hypothesis_is_skipped_quietly(
+            self, tmp_path, capsys):
+        """Routine, not a problem: most of the log is other experiments.
+
+        The warning above means a table whose run is missing from the log
+        entirely. Reporting the ordinary case in the same words made a clean
+        run look like it had lost data.
+        """
+        group = "20261119T125440-j1879983-t17"
+        write_table(tmp_path, group, [1, 2], ["True", "False"])
+        elsewhere = [record(group, "correlation", "00.00", "t")]
+
+        assert load_neuron_tables(tmp_path, set(), [], elsewhere) == {}
+        printed = capsys.readouterr().out
+        assert "another hypothesis" in printed
+        assert "WARNING" not in printed
+
+    def test_an_orphan_is_still_reported_when_the_full_log_is_given(
+            self, tmp_path, capsys):
+        write_table(tmp_path, "orphan-run", [1, 2], ["True", "False"])
+        elsewhere = [record("some-other-run", "correlation", "00.00", "t")]
+
+        assert load_neuron_tables(tmp_path, set(), [], elsewhere) == {}
+        assert "no logged run at all" in capsys.readouterr().out
 
     def test_a_table_named_after_a_series_still_loads(self, tmp_path):
         """Older tables were named by series; those must not be dropped."""
@@ -686,3 +714,54 @@ class TestRunsFromOtherExperimentsStayOut:
         kept = [r for r in records if r["hypothesis"] == "h1"]
         table = latest_by_series_and_method(kept, "f1_centroid")
         assert table["00.00"]["cellpose"] == 0.590
+
+    def test_the_helper_does_the_same_filtering(self):
+        table = latest_by_series_and_method(
+            runs_for_hypothesis(self.records(), "h1"), "f1_centroid")
+        assert table["00.00"]["cellpose"] == 0.577
+
+    def test_every_script_that_ranks_runs_offers_the_filter(self):
+        """The guard that would have caught this in three scripts at once.
+
+        `check_evidence.py` and `check_proxy.py` shipped without the filter
+        after it was added to the other two, so both were reporting H2a's
+        denoised scores as H1's baselines. A source-level check costs
+        nothing and covers scripts written later.
+        """
+        scripts = Path(__file__).resolve().parent.parent / "scripts"
+        unguarded = [path.name for path in sorted(scripts.glob("*.py"))
+                     if "latest_by_series_and_method(" in path.read_text()
+                     and "--hypothesis" not in path.read_text()]
+        assert unguarded == []
+
+
+class TestRunsForHypothesis:
+
+    @staticmethod
+    def records():
+        return [{"dataset": "00.00", "hypothesis": "h1"},
+                {"dataset": "00.00", "hypothesis": "h2a"},
+                {"dataset": "00.00", "hypothesis": "h3"},
+                {"dataset": "00.00"}]
+
+    def test_one_name_as_a_string(self):
+        kept = runs_for_hypothesis(self.records(), "h1")
+        assert [r["hypothesis"] for r in kept] == ["h1"]
+
+    def test_several_names_as_a_set(self):
+        kept = runs_for_hypothesis(self.records(), {"h1", "h3"})
+        assert sorted(r["hypothesis"] for r in kept) == ["h1", "h3"]
+
+    def test_an_empty_name_pools_everything(self):
+        """Only an explicit flag asks for this, and the scripts say loudly
+        in their output that the result is not reportable."""
+        assert len(runs_for_hypothesis(self.records(), "")) == 4
+        assert len(runs_for_hypothesis(self.records(), None)) == 4
+
+    def test_a_record_with_no_hypothesis_is_not_matched_by_a_name(self):
+        assert runs_for_hypothesis([{"dataset": "00.00"}], "h1") == []
+
+    def test_the_input_list_is_not_modified(self):
+        records = self.records()
+        runs_for_hypothesis(records, "h1")
+        assert len(records) == 4

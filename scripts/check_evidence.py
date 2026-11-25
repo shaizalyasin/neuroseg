@@ -33,7 +33,8 @@ from src.splits import SATURATED_METRIC_SERIES, lab_of
 from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION, as_bool,
                                         best_single, bootstrap_ci,
                                         latest_by_series_and_method,
-                                        load_neuron_tables)
+                                        load_neuron_tables,
+                                        runs_for_hypothesis)
 
 # Candidate predictors of temporal-channel strength, each computable from a
 # recording without its labels except where noted.
@@ -61,6 +62,13 @@ def parse_args():
                     "channel's usefulness")
     parser.add_argument("--exclude", nargs="*",
                         default=list(SATURATED_METRIC_SERIES))
+    # Without this the log's newest run for a series wins regardless of which
+    # experiment produced it, so H2a's denoised arms stand in for H1's
+    # baselines and every correlation below is computed on the wrong scores.
+    parser.add_argument("--hypothesis", default="h1",
+                        help="Only read runs logged under this hypothesis. "
+                             "Pass an empty string to pool every run, which "
+                             "mixes perturbed and unperturbed arms")
     parser.add_argument("--neurons", default=None)
     parser.add_argument("--bootstrap", type=int, default=10000)
     parser.add_argument("--seed", type=int, default=0)
@@ -188,9 +196,22 @@ def main():
         print("No logged runs found.", file=sys.stderr)
         return 1
 
+    all_records = records
+    if args.hypothesis:
+        records = runs_for_hypothesis(records, args.hypothesis)
+        if not records:
+            print(f"No runs logged under hypothesis {args.hypothesis!r}. "
+                  f"The log holds "
+                  + ", ".join(sorted({(r.get("hypothesis") or "?")
+                                      for r in all_records})),
+                  file=sys.stderr)
+            return 1
+        print(f"Reading {len(records)} run(s) under {args.hypothesis}, "
+              f"of {len(all_records)} in the log")
+
     scores = latest_by_series_and_method(records, "f1_centroid")
     directory = Path(args.neurons) if args.neurons else output_root()
-    tables = load_neuron_tables(directory, exclude, records)
+    tables = load_neuron_tables(directory, exclude, records, all_records)
     if not tables:
         print("No per-neuron tables found.", file=sys.stderr)
         return 1
