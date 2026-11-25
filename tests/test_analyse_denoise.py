@@ -15,7 +15,9 @@ import pytest
 
 from scripts.analyse_denoise import (ARMS, CONTROL_METHOD, METHODS,
                                      TEST_METHOD, arm_of, paired, rescued,
-                                     runs_by_arm, scores_by_arm, tables_by_arm)
+                                     report_difference, report_scores,
+                                     runs_by_arm, scores_by_arm,
+                                     tables_by_arm)
 
 
 def run(method, f1, series="00.00", arm="raw", hypothesis="h2a",
@@ -268,3 +270,36 @@ class TestTheQuantityIsADifferenceOfGains:
                       - (entry["denoised"][CONTROL_METHOD]
                          - entry["raw"][CONTROL_METHOD]))
         assert difference == pytest.approx(0.10)
+
+
+class TestTheReportsRun:
+    """The reporting functions only execute on a full run, so a signature
+    mistake in one of them survives every unit test and then crashes after
+    the cluster work is finished. These call them on the smallest input
+    that reaches every branch."""
+
+    def test_report_scores_runs(self, capsys):
+        scores = scores_by_arm(complete(), "h2a", "f1_centroid")
+        report_scores(scores, ["00.00"], "f1_centroid")
+        assert "00.00" in capsys.readouterr().out
+
+    def test_report_difference_runs(self, capsys):
+        gains = {TEST_METHOD: [0.08, 0.05, 0.11],
+                 CONTROL_METHOD: [0.01, 0.00, 0.02]}
+        differences = np.array([0.07, 0.05, 0.09])
+        report_difference(gains, differences)
+        assert "difference of the two gains" in capsys.readouterr().out
+
+    def test_report_difference_survives_a_single_recording(self, capsys):
+        """One pair has a mean and no spread. bootstrap_ci returns nan
+        bounds rather than raising, and the report has to print them."""
+        gains = {TEST_METHOD: [0.08], CONTROL_METHOD: [0.01]}
+        report_difference(gains, np.array([0.07]))
+        assert "difference of the two gains" in capsys.readouterr().out
+
+    def test_report_difference_survives_an_empty_comparison(self, capsys):
+        """Running the analysis before the array finishes is normal, and it
+        should say nothing rather than crash."""
+        gains = {TEST_METHOD: [], CONTROL_METHOD: []}
+        report_difference(gains, np.array([]))
+        assert capsys.readouterr().out

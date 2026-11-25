@@ -243,15 +243,22 @@ def report_difference(gains, differences):
     print("  Is the gain bigger for the detector that reads the time series?")
     print("-" * 76)
     n = len(differences)
+    if n == 0:
+        # Reading the result before the array has finished is the normal way
+        # to check on it, so this says so rather than raising on an empty
+        # mean and losing the tables printed above.
+        print("  No recording has both arms yet, so there is nothing to")
+        print("  compare. Wait for jobs/run_h2a.sh to finish and rerun.")
+        return
     for method, label in ((TEST_METHOD, "correlation (reads a pixel's trace)"),
                           (CONTROL_METHOD, "cellpose (reads a time average)")):
         values = np.array(gains[method], dtype=float)
-        low, high = bootstrap_ci(values)
+        _, low, high = bootstrap_ci(values)
         better = int((values > 0).sum())
         print(f"  {label:<38}{values.mean():>+8.3f}  "
               f"[{low:+.3f}, {high:+.3f}]   better on {better} of {n}")
 
-    low, high = bootstrap_ci(differences)
+    _, low, high = bootstrap_ci(differences)
     wins = int((differences > 0).sum())
     print(f"\n  {'difference of the two gains':<38}{differences.mean():>+8.3f}"
           f"  [{low:+.3f}, {high:+.3f}]   larger on {wins} of {n}")
@@ -322,7 +329,7 @@ def report_rescued(tables, series_list, measure):
 
     if quieter:
         values = np.array(quieter, dtype=float)
-        low, high = bootstrap_ci(values)
+        _, low, high = bootstrap_ci(values)
         print(f"\n  Gained neurons are this much more active than the ones")
         print(f"  still missed: {values.mean():+.2f} "
               f"[{low:+.2f}, {high:+.2f}] over {len(values)} recordings.")
