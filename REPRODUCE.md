@@ -33,7 +33,7 @@ python scripts/analyse_division.py                                    # H1, divi
 python scripts/analyse_perturbation.py                                # H2b
 python scripts/analyse_denoise.py     --neurons experiments/neurons   # H2a
 python scripts/check_evidence.py      --neurons experiments/neurons   # H1, what predicts the gain
-python -m pytest -q                                                   # 702 tests
+python -m pytest -q                                                   # all pass
 ```
 
 Each prints its tables, intervals and a verdict in words.

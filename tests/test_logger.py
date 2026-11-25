@@ -9,6 +9,7 @@ showed no experimental record at all.
 
 import csv
 import json
+from pathlib import Path
 
 import pytest
 
@@ -26,9 +27,25 @@ def temp_log(tmp_path, monkeypatch):
 class TestLogLocation:
 
     def test_log_lives_in_the_repository(self):
-        """Not under results/ or $NEUROSEG_OUTPUT, or a clone shows nothing."""
-        assert experiments_root().name == "experiments"
-        assert experiments_root().parent == output_root().parent
+        """Not under results/ or $NEUROSEG_OUTPUT, or a clone shows nothing.
+
+        Anchored on the repository itself rather than on `output_root`.
+        Those two share a parent only while NEUROSEG_OUTPUT is unset, so
+        comparing them failed on the cluster, where every job exports it --
+        a correctly placed log reported as a broken one.
+        """
+        repository = Path(__file__).resolve().parent.parent
+        assert experiments_root() == repository / "experiments"
+
+    @pytest.mark.parametrize("output", [None, "/somewhere/else"])
+    def test_log_is_never_inside_the_output_tree(self, monkeypatch, output):
+        """What the location is actually for: bulk outputs are not in git,
+        so a log written under them is invisible to anyone who clones."""
+        if output is None:
+            monkeypatch.delenv("NEUROSEG_OUTPUT", raising=False)
+        else:
+            monkeypatch.setenv("NEUROSEG_OUTPUT", output)
+        assert output_root() not in experiments_root().parents
 
     def test_not_redirectable_by_environment(self, monkeypatch):
         """Pointing it at $WORK would put the log back outside the repo."""
