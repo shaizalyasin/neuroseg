@@ -1,0 +1,21 @@
+# Enough to verify the results and run the tests, and no more.
+#
+# requirements.txt additionally installs cellpose, which pulls in torch and
+# the whole CUDA stack -- about 3 GB that takes a long time to unpack on a
+# shared filesystem. None of it is needed to read the experiment log:
+# `src/segment/cellpose.py` imports the package inside the function that
+# segments, so nothing imports it until a real detection run.
+#
+# Install this to check the results (see REPRODUCE.md, Tier 1); install
+# requirements.txt to run the pipeline. Keep the pins here in step with it.
+
+numpy==2.2.6
+scipy==1.14.0
+scikit-image==0.25.2
+matplotlib==3.10.8
+tifffile==2025.5.10
+imageio==2.37.0
+imageio-ffmpeg==0.6.0
+tqdm==4.66.2
+PyYAML==6.0.1
+pytest==8.3.4

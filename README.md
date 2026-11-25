@@ -36,8 +36,12 @@ Reported on 18 recordings; the analyses name the one they exclude and why.
 ```bash
 git clone https://github.com/shaizalyasin/neuroseg.git
 cd neuroseg
-pip install -r requirements.txt
+pip install -r requirements.txt            # the pipeline, including cellpose
+pip install -r requirements-analysis.txt   # only to check the results
 ```
+
+The second list is about 100 MB. The first adds cellpose, and with it torch
+and the CUDA stack — roughly 3 GB, needed only to run detection.
 
 Paths are not hardcoded, because the data root differs between the cluster and local
 development:

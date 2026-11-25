@@ -17,12 +17,14 @@ anywhere from a day on a GPU cluster to a week on CPU.
 git clone https://github.com/shaizalyasin/neuroseg.git
 cd neuroseg
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt                    # or: pip install -e .
+pip install -r requirements-analysis.txt
 ```
 
-Python 3.11 or 3.12. `pip install -e .` installs the same pinned versions —
-`pyproject.toml` reads them from `requirements.txt` — and additionally puts
-the repository on the path, so the commands below work from any directory.
+Python 3.11 or 3.12. That is the short list — numpy, scipy and friends,
+about 100 MB. Use `requirements.txt` only to run the pipeline: it adds
+cellpose, which pulls in torch and the CUDA stack, roughly 3 GB that takes
+a long time to unpack on a shared filesystem and that nothing in Tier 1
+touches.
 
 ```bash
 python scripts/analyse_hypotheses.py  --neurons experiments/neurons   # H1, activity slopes
