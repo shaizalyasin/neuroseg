@@ -30,6 +30,7 @@ Reported on 18 recordings; the analyses name the one they exclude and why.
 | When is temporal evidence worth reading at all? | When the recording contains events to read. Observed events per neuron per 1000 frames predicts the temporal detector's F1 at **r = +0.73** (p = 0.0005), and still does with trace noise partialled out (**+0.75**), so it is activity rather than image quality. Recording length alone does not (r = +0.46). |
 | Is Cellpose's bias towards active neurons intrinsic? | No — it is inherited from the projection it reads. A more activity-sensitive projection makes it **+0.369 [+0.228, +0.548]** more biased, on 18 of 18, while the temporal detector moves by exactly **+0.000**. |
 | Does motion damage the two differently? | Motion costs the temporal detector more under both components (**+11.7%** jitter, **+11.5%** drift at 4 px, above a resampling control), but jitter and drift do not separate as predicted. |
+| Does any of this hold outside Neurofinder? | Partly. On a labelled zebrafish recording — different organism, indicator, lab and annotation convention — Cellpose scores **0.765**, above its Neurofinder mean, while the correlation map falls to 0.169 at precision 0.881. The fusion model extrapolates: predicted gain **−0.149**, observed **−0.147**. See [docs/external.md](docs/external.md). |
 | Does denoising help the temporal detector specifically? | Not answered. The denoiser raised background neighbour-correlation from **0.03 to 0.81**, flattening the map the temporal detector reads. Measured directly with `scripts/check_denoised.py` rather than inferred from the score drop. |
 
 ## Setup
@@ -183,6 +184,7 @@ neuroseg/
 │   ├── fuse.py                 # the three fusion routes
 │   ├── activity.py             # per-neuron activity and detection table
 │   ├── logger.py               # per-run config and metrics
+│   ├── imagej_roi.py           # Fiji .roi labels as regions
 │   ├── traces.py               # trace extraction, SNR
 │   ├── visualize.py            # overlays and trace plots
 │   └── segment/
@@ -193,6 +195,7 @@ neuroseg/
 │   ├── analyse_hypotheses.py   # fusion, and activity slopes
 │   ├── analyse_division.py     # what survives when shape counts
 │   ├── check_evidence.py       # what predicts the temporal detector
+│   ├── run_external.py         # recordings outside Neurofinder
 │   ├── check_projection.py     # where the activity bias comes from
 │   ├── analyse_perturbation.py # the motion sweep
 │   ├── denoise.py              # train a denoiser, write the movie

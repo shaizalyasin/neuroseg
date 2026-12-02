@@ -7,6 +7,7 @@
 | [metrics.md](metrics.md) | Scoring, why pixel-overlap metrics are rejected, verification against the benchmark |
 | [experiments.md](experiments.md) | The experiment log, reproducing a run, and the seed question |
 | [cluster.md](cluster.md) | Running on NHR@FAU TinyGPU, start to finish |
+| [external.md](external.md) | Recordings from outside Neurofinder, and what transfers |
 
 ## Quick orientation
 
