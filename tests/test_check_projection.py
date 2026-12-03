@@ -2,7 +2,7 @@
 
 The loaders carry most of the risk. Per-neuron tables are named after the run
 group, not the series or the projection, and the ordinary loader keeps only
-the newest table per series -- so a mean/max pair silently becomes whichever
+the newest table per series, so a mean/max pair silently becomes whichever
 ran last. A wrong pairing here would not fail, it would answer the hypothesis
 with two unrelated runs, which is the error class that has already cost this
 project two results.
@@ -184,7 +184,7 @@ class TestStandardised:
 class TestTheMeanHalfComesFromTheRightExperiment:
     """H3 spans two experiments: the max-projection runs are logged under
     h3, and the mean-projection half comes from h1. H2a and H2b also log a
-    mean projection, on the same recordings, later -- so the newest table
+    mean projection, on the same recordings, later, so the newest table
     for (series, mean) is a deliberately altered movie unless the records
     are filtered before the index is built.
 

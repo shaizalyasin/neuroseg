@@ -64,7 +64,7 @@ SHORT_RECORDING_FRAMES = 500
 
 # How far to look when checking that labels describe the recording they are
 # being scored against. A dataset often ships several processed copies of
-# one field -- registered differently, cropped differently -- and the labels
+# one field, registered differently and cropped differently, and the labels
 # belong to exactly one of them. Scoring against the wrong copy does not
 # fail: it quietly returns almost zero, which reads as a detector that does
 # not generalise. Measured here: labels from this project's zebrafish set
@@ -76,7 +76,7 @@ ALIGNMENT_GAIN = 1.05
 
 # Trace SNR above this is not a bright neuron, it is a collapsed dF/F
 # baseline. The baseline is a per-pixel low percentile, so a recording whose
-# background is exactly zero -- true black, as 8-bit exports often are --
+# background is exactly zero (true black, as 8-bit exports often are),
 # divides by almost nothing and the traces explode. Measured here: one lab
 # recording floored 99.5% of its pixels and reported SNR around 1e32.
 # Reported as unavailable rather than printed, because a number that large
@@ -166,11 +166,11 @@ def warn_if_misaligned(projection, regions) -> bool:
     print(f"\n  WARNING: the labels sit {offset:.1f} px off this recording.")
     print(f"  Shifting them by (dy={dy:+d}, dx={dx:+d}) puts them on "
           f"{gain:.2f}x brighter pixels,")
-    print(f"  which means they were drawn on a differently registered copy "
-          f"of this field.")
-    print(f"  Scores below will be near zero and will say nothing about "
-          f"the detectors.")
-    print(f"  Check for another copy of the recording in the dataset.\n")
+    print("  which means they were drawn on a differently registered copy "
+          "of this field.")
+    print("  Scores below will be near zero and will say nothing about "
+          "the detectors.")
+    print("  Check for another copy of the recording in the dataset.\n")
     return False
 
 
@@ -246,14 +246,14 @@ def overlay_figure(projection, detections: dict, truth, path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    panels = [(name, regions) for name, regions in detections.items()]
+    panels = list(detections.items())
     if truth is not None:
         panels.insert(0, ("ground truth", truth))
 
     fig, axes = plt.subplots(1, len(panels), figsize=(5 * len(panels), 5),
                              squeeze=False)
     vmax = np.percentile(projection, 99.5)
-    for axis, (name, regions) in zip(axes[0], panels):
+    for axis, (name, regions) in zip(axes[0], panels, strict=True):
         axis.imshow(projection, cmap="gray", vmin=projection.min(),
                     vmax=vmax)
         if regions:
@@ -306,7 +306,7 @@ def report_unlabelled(name, results, shape):
               "a background of exactly zero\n  divides by almost nothing. "
               "Region counts and positions are unaffected --\n  Cellpose "
               "reads the raw projection, and neighbour correlation is "
-              "unchanged by\n  a per-pixel scale factor -- but no trace "
+              "unchanged by\n  a per-pixel scale factor, but no trace "
               "measure from this run is usable.")
 
     methods = [m for m in ("correlation", "cellpose") if m in results]

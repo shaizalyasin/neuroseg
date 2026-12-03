@@ -2,7 +2,7 @@
 
 This check exists because H2a's whole design is "swap one input, change
 nothing else". If the swapped movie is on a different intensity scale, the
-pipeline still runs end to end and still produces scores -- they are just
+pipeline still runs end to end and still produces scores; they are just
 scores for a different computation. The failure is silent, which is why it
 needs a test that distinguishes it from an honest one.
 
@@ -228,7 +228,7 @@ class TestEvidenceSeparation:
     def test_spatial_smoothing_collapses_the_separation(self):
         """The failure this exists to catch. Smoothing in space makes
         neighbouring traces alike everywhere, so the map rises towards 1
-        and stops distinguishing anything -- while still looking like a
+        and stops distinguishing anything, while still looking like a
         sensible movie by every other measure."""
         from scipy.ndimage import gaussian_filter
         stack, regions, shape = synthetic_field()

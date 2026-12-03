@@ -182,7 +182,7 @@ class TestFuseDecision:
 
     def test_fusing_a_subset_adds_nothing(self):
         """If one detector's output is contained in the other's, fusion cannot
-        gain recall -- the case that decides whether fusion is worthwhile."""
+        gain recall, the case that decides whether fusion is worthwhile."""
         a = [square(10, 10), square(30, 30)]
         b = [square(10, 10)]
         merged, counts = fuse_decision(a, b, shape=(60, 60))
@@ -235,4 +235,4 @@ class TestFuseScores:
         prob = np.random.rand(16, 16) * 100 - 50
         corr = np.random.rand(16, 16) * 2 - 1
         out = fuse_scores(prob, corr, weight=0.5)
-        assert 0.0 <= out.min() and out.max() <= 1.0
+        assert out.min() >= 0.0 and out.max() <= 1.0

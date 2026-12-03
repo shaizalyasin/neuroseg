@@ -107,7 +107,7 @@ class TestLabelsToRegions:
         fast = labels_to_regions(labels)
         naive = [np.argwhere(labels == i) for i in range(1, labels.max() + 1)]
         assert len(fast) == len(naive)
-        for got, want in zip(fast, naive):
+        for got, want in zip(fast, naive, strict=True):
             assert {tuple(p) for p in got.tolist()} == {tuple(p) for p in want.tolist()}
 
 

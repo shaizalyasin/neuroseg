@@ -1,3 +1,9 @@
+"""Overlay and trace figures.
+
+Output only: nothing here is read back by an analysis, and no figure is a
+result on its own. Every number in the write-up comes from the experiment
+log instead.
+"""
 import numpy as np
 import matplotlib.pyplot as plt
 from skimage.segmentation import find_boundaries
@@ -37,8 +43,8 @@ def plot_segmentation_overlay(image: np.ndarray,
                               save_path: str = None) -> plt.Axes:
     """Grayscale image with coloured contour borders around each ROI.
 
-    Contours are drawn as thick (3 px) coloured rings — fully opaque —
-    so they are clearly visible against any tissue background.
+    Contours are drawn as thick (3 px), fully opaque coloured rings, so
+    they stay visible against any tissue background.
     """
     if ax is None:
         fig, ax = plt.subplots(figsize=(8, 7))

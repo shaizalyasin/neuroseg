@@ -13,8 +13,8 @@
 #
 # Repeats every series on a MAXIMUM projection, against the mean projection
 # the main array already ran. A maximum is more activity-sensitive by
-# construction -- a neuron that fires rarely contributes its peak to the
-# maximum and almost nothing to the average -- so if the bias comes in
+# construction (a neuron that fires rarely contributes its peak to the
+# maximum and almost nothing to the average), so if the bias comes in
 # through the input, the activity slope should be steeper here.
 #
 # This replaces the adjustment in check_visibility.py, which cannot separate

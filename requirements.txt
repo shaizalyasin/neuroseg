@@ -17,4 +17,4 @@ cellpose==4.1.1
 #
 # NOT installable: neurofinder==1.1.1 imports numpy.NaN, removed in numpy 2.
 # Its centroid matching is reimplemented in src/evaluate.py and verified
-# against the real package output. See PLAN.md.
+# against the real package output; docs/metrics.md records the comparison.

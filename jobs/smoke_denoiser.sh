@@ -37,7 +37,7 @@ if [[ ! -d "${VENV}" ]]; then
 fi
 
 # PYTHONNOUSERSITE is deliberately NOT set. The venv shares the cluster's
-# torch from ~/.local, which that variable hides -- setting it here would
+# torch from ~/.local, which that variable hides, so setting it here would
 # make torch vanish and report a working install as broken.
 # shellcheck disable=SC1091
 source "${VENV}/bin/activate"

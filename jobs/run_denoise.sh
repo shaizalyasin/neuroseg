@@ -54,7 +54,7 @@
 # than a 2h one.
 #
 # Disk: each recording is copied to uint16, the library writes its own
-# nested output tree, and the denoised stack is kept -- roughly three times
+# nested output tree, and the denoised stack is kept, roughly three times
 # one recording at once, about 35 GB across all 19. Intermediates are
 # removed per recording unless --keep-intermediate is passed, and the check
 # below refuses to start rather than dying mid-training on a full
@@ -107,7 +107,7 @@ if [[ ! -d "${VENV}" ]]; then
 fi
 
 # PYTHONNOUSERSITE is deliberately NOT set. The venv shares the cluster's
-# torch from ~/.local, which that variable hides -- setting it here would
+# torch from ~/.local, which that variable hides, so setting it here would
 # make torch vanish and report a working install as broken.
 # shellcheck disable=SC1091
 source "${VENV}/bin/activate"

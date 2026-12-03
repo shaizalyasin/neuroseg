@@ -4,7 +4,7 @@ H1's open item is whether anything computable without labels predicts the
 fusion gain, which is read off these functions: a wrong one would decide a
 hypothesis incorrectly rather than merely report a bad number.
 
-H3's open item -- why a morphological detector is activity-biased at all -- is
+H3's open item, why a morphological detector is activity-biased at all, is
 no longer answered here. See `TestMediation` below and
 `tests/test_check_projection.py`.
 """

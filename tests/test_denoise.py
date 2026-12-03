@@ -1,7 +1,7 @@
 """Tests for the denoiser wrapper's own logic.
 
-The library is not importable here -- it lives in a separate virtualenv on
-the cluster -- so these cover the parts this repository is responsible for:
+The library is not importable here, since it lives in a separate virtualenv
+on the cluster, so these cover the parts this repository is responsible for:
 getting the movie in at the right dtype, and finding what the library
 produced. Both stages write into timestamped directories whose names are
 built at runtime, so "what did it just make" is a question with a wrong
@@ -72,7 +72,7 @@ class TestWriteInput:
     def test_frames_stay_frames_whatever_the_count(self, tmp_path, n_frames):
         """tifffile reads a leading axis of 3 or 4 as colour channels unless
         told otherwise, and a stack tagged as colour reads back with its
-        axes permuted -- scoring the wrong frames against the labels."""
+        axes permuted, scoring the wrong frames against the labels."""
         stack = np.arange(n_frames * 5 * 7,
                           dtype=np.float32).reshape(n_frames, 5, 7)
         target = write_input(stack, tmp_path / f"in{n_frames}")

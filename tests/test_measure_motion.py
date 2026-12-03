@@ -189,13 +189,13 @@ class TestMergeRows:
     """Re-measuring a subset must not discard the rest of the table.
 
     Running with --series on three recordings replaced a table of nineteen,
-    and the stillest recording -- the base for the motion sweep -- was then
+    and the stillest recording, the base for the motion sweep, was then
     chosen from those three, naming a different recording than the full run.
     """
 
     @staticmethod
     def row(series, p95, jitter=0.1):
-        base = {name: "" for name in COLUMNS}
+        base = dict.fromkeys(COLUMNS, "")
         base.update({"series": series, "p95_px": p95, "jitter_px": jitter})
         return base
 

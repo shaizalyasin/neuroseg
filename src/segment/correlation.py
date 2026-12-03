@@ -1,3 +1,14 @@
+"""Correlation segmentation: the temporal-only evidence source.
+
+Neuron bodies show up as patches of pixels whose fluorescence fluctuates
+together, so the detector scores each pixel by its average Pearson
+correlation with its neighbours and segments the resulting map. It reads no
+morphology at all, which is what makes it independent of Cellpose.
+
+The threshold is a percentile of each recording's own map. `quantile_threshold`
+says why the two alternatives, a fixed cutoff and a chance-calibrated one,
+both fail to transfer across recordings.
+"""
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, label
 from skimage.feature import peak_local_max
@@ -146,7 +157,7 @@ def null_threshold(dff: np.ndarray,
     This replaces a fixed threshold, which cannot transfer: a value tuned on
     one recording found 606 candidate regions there and 4 on another, because
     recordings differ by an order of magnitude in dF/F scale and noise. Otsu
-    is not a safe alternative either -- on a pure-noise field it invents
+    is not a safe alternative either: on a pure-noise field it invents
     regions, since it assumes the map is bimodal.
 
     A smaller tile than the real map: the per-pixel shift needs an index
@@ -188,7 +199,7 @@ def quantile_threshold(corr_map: np.ndarray,
     question: it finds the level correlation reaches *by chance*, which is
     near zero, while neuropil, vessels and brightness drift are all correlated
     far above chance. Thresholding there keeps most of the image, the blobs
-    merge, and the area filter then discards them -- a lower threshold yielding
+    merge, and the area filter then discards them, a lower threshold yielding
     fewer regions.
 
     A percentile of the real map instead fixes how much of the field is kept,
@@ -202,8 +213,8 @@ def quantile_threshold(corr_map: np.ndarray,
     corr_map : np.ndarray
         The real correlation map, shape (H, W).
     percentile : float
-        Percentage of pixels to leave below the threshold. 92 keeps the
-        brightest 8% of the field as candidate pixels.
+        Percentage of pixels to leave below the threshold. The default
+        of 88 keeps the brightest 12% of the field as candidate pixels.
 
     Returns
     -------
@@ -272,8 +283,8 @@ def segment_correlation(corr_map: np.ndarray,
         **Off by default, because it measured worse**: mean F1 across the 19
         series is 0.334 without it and 0.296 with, and it is worse on 15 of
         the 19 (paired p = 0.001). On dense fields it tiles a large component
-        into cell-sized fragments rather than finding cells -- one component
-        on 03.00 became 252 ROIs -- which costs precision.
+        into cell-sized fragments rather than finding cells (one component
+        on 03.00 became 252 ROIs), which costs precision.
 
         It was added to fix ungraceful degradation: as the threshold falls,
         neighbouring neurons merge into one component that is then rejected
@@ -291,10 +302,9 @@ def segment_correlation(corr_map: np.ndarray,
     corr_map = np.nan_to_num(corr_map, nan=0.0, posinf=0.0, neginf=0.0)
 
     if threshold is None:
-        if corr_map.max() > corr_map.min():
-            threshold = threshold_otsu(corr_map)
-        else:
-            threshold = 0.0
+        # Otsu needs two modes to separate; a constant map has none.
+        threshold = (threshold_otsu(corr_map)
+                     if corr_map.max() > corr_map.min() else 0.0)
 
     binary = corr_map > threshold
     labels, n_found = label(binary)

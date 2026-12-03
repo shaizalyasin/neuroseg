@@ -1,6 +1,6 @@
 """Measure how much each recording moves, which H2 needs and the metadata omits.
 
-Two uses. It picks the base recording for the motion sweep -- the stillest one,
+Two uses. It picks the base recording for the motion sweep, the stillest one,
 so injected motion is the only motion. And it gives H2 an observational first
 pass: whether the temporal detector does relatively worse on recordings that
 move more, across the recordings as they are, before any motion is injected.
@@ -200,7 +200,7 @@ def main():
     stillest = min(merged, key=lambda r: (float(r["p95_px"]),
                                           float(r["jitter_px"])))
     print(f"Stillest recording: {stillest['series']} "
-          f"(p95 {float(stillest['p95_px']):.3f} px) -- "
+          f"(p95 {float(stillest['p95_px']):.3f} px): "
           f"the base for the H2 sweep")
     if len(merged) < len(LAB_BY_SERIES):
         print(f"Note: only {len(merged)} of {len(LAB_BY_SERIES)} recordings "

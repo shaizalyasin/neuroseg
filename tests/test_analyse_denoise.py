@@ -3,7 +3,7 @@
 The thing most worth protecting here is the pairing. Both arms run the same
 recording through the same pipeline and differ in one logged field, so
 anything that lets one arm's number stand in for the other's produces a
-comparison of a run with itself -- which reads as "denoising changes
+comparison of a run with itself, which reads as "denoising changes
 nothing" and looks exactly like a result. H3 already lost a pair silently
 once, when two arrays touched 02.00 and the newest-table rule handed one
 job's table to the other, so these check that a half-logged, mismatched or
@@ -215,7 +215,7 @@ class TestRescued:
     @staticmethod
     def rows(activity, detected):
         return [{"n_events": a, f"detected_{TEST_METHOD}": d}
-                for a, d in zip(activity, detected)]
+                for a, d in zip(activity, detected, strict=True)]
 
     def test_newly_found_neurons_are_separated_from_the_rest(self):
         raw = self.rows([5, 1, 9, 2], [True, False, True, False])

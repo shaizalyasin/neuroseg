@@ -129,7 +129,7 @@ class TestApplyShifts:
         stack = self.spot_stack(3)
         shifts = np.array([[0.0, 0.0], [4.0, 0.0], [8.0, 0.0]])
         out = apply_shifts(stack, shifts)
-        for frame, expected_row in zip(out, (16, 20, 24)):
+        for frame, expected_row in zip(out, (16, 20, 24), strict=True):
             assert np.unravel_index(frame.argmax(), frame.shape)[0] == \
                 expected_row
 
@@ -272,7 +272,7 @@ class TestRoundtripControl:
 
     def test_the_field_comes_back_to_where_it_started(self):
         """On the original coordinates, so the ground truth still describes
-        the frames -- at 12 px, well past the 5 px matching radius where the
+        the frames, at 12 px, well past the 5 px matching radius where the
         constant arm stops being readable. That is the whole point of it."""
         from skimage.registration import phase_cross_correlation
         stack = self.stack()

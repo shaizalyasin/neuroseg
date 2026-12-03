@@ -52,7 +52,7 @@ ACTIVITY_MEASURES = ("n_events", "peak_dff")
 # Both describe how visible a neuron is rather than how active it is,
 # which is the confound that makes a purely morphological detector look
 # activity-biased: the cells it misses are small and dim, and small dim
-# cells fire less. `mean_dff` is deliberately absent -- it is itself an
+# cells fire less. `mean_dff` is deliberately absent: it is itself an
 # activity measure.
 CONFOUNDS = ("area_px", "noise_sigma")
 
@@ -130,7 +130,7 @@ def runs_for_hypothesis(records, hypothesis):
     `latest_by_series_and_method` below keeps the newest run per series, so
     anything reaching it must already be narrowed to one experiment. Without
     that, H2a's deliberately degraded arms are simply the most recent runs
-    for their recordings and silently become the baselines -- which inverted
+    for their recordings and silently become the baselines, which inverted
     H1's headline result once, with nothing in the output to say so.
 
     An empty or absent `hypothesis` pools everything, which only an explicit
@@ -263,8 +263,8 @@ def report_h1(table, args):
 def series_by_run(records):
     """Map each run group to the series it scored, and when it ran.
 
-    `analyse_neurons.py` names its table after the run group -- the uid with
-    the method suffix removed -- so the filename carries no series. Without
+    `analyse_neurons.py` names its table after the run group (the uid with
+    the method suffix removed), so the filename carries no series. Without
     this mapping the tables cannot be deduplicated or excluded by series,
     and tables from different pipeline versions get pooled together.
     """
@@ -436,7 +436,7 @@ def report_paired_slopes(per_method, args):
     The primary test for H3, in preference to the pooled slope. Pooling all
     neurons mixes between-recording differences into the fit: recordings
     differ in both average activity and average detection rate, and that
-    alone bends the pooled slope -- Cellpose pools to 0.71 where the mean of
+    alone bends the pooled slope: Cellpose pools to 0.71 where the mean of
     its per-recording slopes is 0.31. Here each recording contributes one
     slope per method, fitted within that recording, and the two are compared
     as a pair, so recording-level differences cancel.
@@ -545,7 +545,7 @@ def report_h3(tables, args):
                   "activity itself,")
             print("   not on how visible the neuron is)")
 
-        print(f"\n  per-recording slopes")
+        print("\n  per-recording slopes")
         print(f"  {'series':<8}" + "".join(f"{m:>18}" for m in methods))
         per_method = {m: [] for m in methods}
         for series, rows in sorted(tables.items()):

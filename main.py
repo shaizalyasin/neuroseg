@@ -201,7 +201,7 @@ def apply_config(args, path):
     # Set unconditionally, never only when the config carries a value. A
     # config with no motion describes a run with no motion, so reproducing it
     # while --motion-jitter happens to be on the command line must still give
-    # the clean run -- otherwise the rerun is a mixture of the two.
+    # the clean run; otherwise the rerun is a mixture of the two.
     args.movie = config.get("movie_source") or None
     args.motion_kind = config.get("motion_kind") or "both"
     for key, attribute, cast, absent in (
@@ -243,6 +243,39 @@ def apply_config(args, path):
 # would cost about as much as motion correction itself, for a number that is
 # a diagnostic rather than a result.
 MOTION_RECOVERY_STRIDE = 10
+
+
+def add_trace_metrics(metrics, stack, labels, rate_hz, window_seconds):
+    """Attach trace SNR to one condition's metrics and return the traces.
+
+    Traces come from the raw stack rather than the dF/F one; `src.traces`
+    says why. A detector that found nothing returns None, which is a result
+    to log rather than an error.
+    """
+    if labels.max() == 0:
+        return None
+    traces = trace_dff(extract_traces(stack, labels), rate_hz, window_seconds)
+    metrics.update(snr_summary(compute_snr(traces)))
+    return traces
+
+
+def save_map(out_dir, name, array):
+    """Keep an intermediate map, so later questions need no second run.
+
+    The correlation map is the expensive part of a run and does not depend
+    on the threshold, which is what lets scripts/sweep_threshold.py answer
+    threshold questions offline instead of costing another GPU hour.
+    """
+    map_dir = out_dir / "maps"
+    map_dir.mkdir(parents=True, exist_ok=True)
+    np.save(map_dir / f"{name}.npy", np.asarray(array, dtype=np.float32))
+
+
+def save_overlay(image, labels, title, path):
+    """Write one segmentation overlay figure."""
+    fig, ax = plt.subplots(figsize=(8, 7))
+    plot_segmentation_overlay(image, labels, title=title, ax=ax)
+    _save(fig, path)
 
 
 def perturb_input(stack, args, series):
@@ -425,8 +458,8 @@ def main():
         print("\nSTEP 3a: Correlation segmentation (temporal evidence)")
         # The map is built first: a quantile threshold is read off the
         # finished map, while the null threshold needs the stack. The dF/F
-        # stack feeds nothing else -- traces come from the raw stack and the
-        # fusion routes use corr_map -- so releasing it here frees ~8 GB
+        # stack feeds nothing else (traces come from the raw stack and the
+        # fusion routes use corr_map), so releasing it here frees ~8 GB
         # before Cellpose runs.
         corr_map = compute_correlation_map(dff)
         mode = args.corr_threshold
@@ -441,13 +474,7 @@ def main():
         elif mode != "null":
             corr_threshold = float(mode)
 
-        # Keep the map. It is the expensive part of the run and does not
-        # depend on the threshold, so saving it makes every later threshold
-        # question answerable offline instead of costing another GPU hour.
-        map_dir = out_dir / "maps"
-        map_dir.mkdir(parents=True, exist_ok=True)
-        np.save(map_dir / f"corr_map_{args.series}.npy",
-                corr_map.astype(np.float32))
+        save_map(out_dir, f"corr_map_{args.series}", corr_map)
         labels_corr = segment_correlation(
             corr_map,
             threshold=corr_threshold,
@@ -456,10 +483,8 @@ def main():
         )
         pred_regions = labels_to_regions(labels_corr)
         metrics = score(gt_regions, pred_regions, shape=shape)
-        if labels_corr.max() > 0:
-            traces_corr = trace_dff(extract_traces(stack, labels_corr),
-                                    rate_hz, args.dff_window_seconds)
-            metrics.update(snr_summary(compute_snr(traces_corr)))
+        traces_corr = add_trace_metrics(metrics, stack, labels_corr,
+                                        rate_hz, args.dff_window_seconds)
         results["correlation"] = (metrics, {
             **shared_config,
             "condition": "temporal_only",
@@ -487,18 +512,13 @@ def main():
         )
         if want_probability:
             labels_cell, cell_probability = cellpose_output
-            map_dir = out_dir / "maps"
-            map_dir.mkdir(parents=True, exist_ok=True)
-            np.save(map_dir / f"cellprob_{args.series}.npy",
-                    cell_probability.astype(np.float32))
+            save_map(out_dir, f"cellprob_{args.series}", cell_probability)
         else:
             labels_cell = cellpose_output
         pred_regions = labels_to_regions(labels_cell)
         metrics = score(gt_regions, pred_regions, shape=shape)
-        if labels_cell.max() > 0:
-            traces_cell = trace_dff(extract_traces(stack, labels_cell),
-                                    rate_hz, args.dff_window_seconds)
-            metrics.update(snr_summary(compute_snr(traces_cell)))
+        traces_cell = add_trace_metrics(metrics, stack, labels_cell,
+                                        rate_hz, args.dff_window_seconds)
         results["cellpose"] = (metrics, {
             **shared_config,
             "condition": "morphology_only",
@@ -553,10 +573,8 @@ def main():
             )
             fused_regions = labels_to_regions(labels_fused)
             metrics = score(gt_regions, fused_regions, shape=shape)
-            if labels_fused.max() > 0:
-                traces = trace_dff(extract_traces(stack, labels_fused),
-                                   rate_hz, args.dff_window_seconds)
-                metrics.update(snr_summary(compute_snr(traces)))
+            add_trace_metrics(metrics, stack, labels_fused,
+                              rate_hz, args.dff_window_seconds)
             results["fusion_channels"] = (metrics, {
                 **shared_config,
                 "condition": "fusion_channels",
@@ -582,10 +600,8 @@ def main():
             )
             score_regions = labels_to_regions(labels_score)
             metrics = score(gt_regions, score_regions, shape=shape)
-            if labels_score.max() > 0:
-                traces = trace_dff(extract_traces(stack, labels_score),
-                                   rate_hz, args.dff_window_seconds)
-                metrics.update(snr_summary(compute_snr(traces)))
+            add_trace_metrics(metrics, stack, labels_score,
+                              rate_hz, args.dff_window_seconds)
             results["fusion_score"] = (metrics, {
                 **shared_config,
                 "condition": "fusion_score",
@@ -619,27 +635,21 @@ def main():
     overlay = np.mean(stack, axis=0)
     gt_labels = regions_to_labels(gt_regions, shape)
 
-    fig, ax = plt.subplots(figsize=(8, 7))
-    plot_segmentation_overlay(overlay, gt_labels,
-                              title=f"Ground truth ({len(gt_regions)} neurons)",
-                              ax=ax)
-    _save(fig, out_dir / f"{uid}_ground_truth.png")
+    save_overlay(overlay, gt_labels,
+                 f"Ground truth ({len(gt_regions)} neurons)",
+                 out_dir / f"{uid}_ground_truth.png")
 
     if labels_corr is not None:
-        fig, ax = plt.subplots(figsize=(8, 7))
-        plot_segmentation_overlay(overlay, labels_corr,
-                                  title="Correlation method", ax=ax)
-        _save(fig, out_dir / f"{uid}_correlation.png")
+        save_overlay(overlay, labels_corr, "Correlation method",
+                     out_dir / f"{uid}_correlation.png")
         if traces_corr is not None and traces_corr.shape[0] > 0:
             fig = plot_traces(traces_corr, n=10, title="Correlation",
                               save_path=str(out_dir / f"{uid}_traces_correlation.png"))
             plt.close(fig)
 
     if labels_cell is not None:
-        fig, ax = plt.subplots(figsize=(8, 7))
-        plot_segmentation_overlay(overlay, labels_cell,
-                                  title="Cellpose method", ax=ax)
-        _save(fig, out_dir / f"{uid}_cellpose.png")
+        save_overlay(overlay, labels_cell, "Cellpose method",
+                     out_dir / f"{uid}_cellpose.png")
         if traces_cell is not None and traces_cell.shape[0] > 0:
             fig = plot_traces(traces_cell, n=10, title="Cellpose",
                               save_path=str(out_dir / f"{uid}_traces_cellpose.png"))

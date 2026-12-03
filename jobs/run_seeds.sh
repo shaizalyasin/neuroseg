@@ -10,7 +10,7 @@
 #
 #   sbatch.tinygpu jobs/run_seeds.sh 02.00
 #
-# The detection pipeline has no stochastic component -- no training, and no
+# The detection pipeline has no stochastic component: no training, and no
 # random number generator is consumed anywhere in motion correction, dF/F, the
 # correlation map or Cellpose inference. The three runs should therefore agree
 # exactly, and that is the point: it demonstrates reproducibility rather than

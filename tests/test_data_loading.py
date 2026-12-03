@@ -2,8 +2,6 @@
 
 import numpy as np
 import pytest
-import tempfile
-import os
 
 from src.data_loading import (area_bounds_px, load_tif, load_data,
                               pixels_per_micron, summarise)

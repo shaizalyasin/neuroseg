@@ -159,8 +159,8 @@ class TestDefaults:
     report quotes two results computed on different sets.
 
     03.00 matters more here than anywhere else. It is excluded *because*
-    centroid matching saturates at its neuron density -- centroid F1 0.923
-    against IoU-50 F1 0.164 -- and that ratio is the quantity this script
+    centroid matching saturates at its neuron density (centroid F1 0.923
+    against IoU-50 F1 0.164), and that ratio is the quantity this script
     reports. Pooling it lets the one recording whose lenient score is known
     to be meaningless set the scale of the effect.
     """

@@ -1,3 +1,10 @@
+"""Loading recordings and their ground truth.
+
+A Neurofinder series is one TIFF per frame plus regions.json and info.json.
+The frame rate comes from info.json and is never defaulted: every time-based
+preprocessing parameter is specified in seconds, so a guessed rate silently
+changes the window each of them uses.
+"""
 from pathlib import Path
 import json
 
@@ -30,7 +37,7 @@ def load_video(path: str) -> np.ndarray:
     reader = imageio.get_reader(str(path))
     frames = []
     for frame in reader:
-        # Convert RGB → grayscale
+        # Collapse RGB to grayscale.
         if frame.ndim == 3:
             frame = np.mean(frame, axis=-1)
         frames.append(frame)
@@ -39,8 +46,7 @@ def load_video(path: str) -> np.ndarray:
     if len(frames) == 0:
         raise ValueError(f"No frames read from {path}")
 
-    stack = np.array(frames, dtype=np.float32)
-    return stack
+    return np.array(frames, dtype=np.float32)
 
 
 def load_tif(path: str) -> np.ndarray:
@@ -70,7 +76,7 @@ def load_data(path: str) -> np.ndarray:
     Supported formats: .avi, .tif/.tiff, .npy
 
     .npy is here for movies this project writes rather than reads from a
-    dataset -- a denoised stack handed back to the pipeline through --movie.
+    dataset, such as a denoised stack handed back through --movie.
     A published denoiser writes TIFF; one written here saves an array.
 
     Parameters
@@ -86,17 +92,16 @@ def load_data(path: str) -> np.ndarray:
 
     if suffix == ".avi":
         return load_video(path)
-    elif suffix in (".tif", ".tiff"):
+    if suffix in (".tif", ".tiff"):
         return load_tif(path)
-    elif suffix == ".npy":
+    if suffix == ".npy":
         if not path.exists():
             raise FileNotFoundError(f"Movie file not found: {path}")
         return np.load(path).astype(np.float32)
-    else:
-        raise ValueError(
-            f"Unsupported file format '{suffix}'. "
-            "Supported formats: .avi, .tif, .tiff, .npy"
-        )
+    raise ValueError(
+        f"Unsupported file format '{suffix}'. "
+        "Supported formats: .avi, .tif, .tiff, .npy"
+    )
 
 
 def load_neurofinder(series: str, max_frames: int = None):
@@ -261,7 +266,7 @@ def subsample_for_stats(data: np.ndarray,
     """A strided view of a large stack, for summary statistics only.
 
     `np.percentile` copies and partitions its input, so taking it over a full
-    8000 x 512 x 512 stack allocates another ~8 GB — exactly when the raw and
+    8000 x 512 x 512 stack allocates another ~8 GB, exactly when the raw and
     dF/F stacks are both already live. Sampling whole frames keeps this a
     view rather than a copy, and tens of millions of values give percentiles
     far more precise than a diagnostic print needs.

@@ -129,9 +129,8 @@ class TestCellposeIsOptional:
                     f"inside the function that needs it instead.")
 
     def test_constants_available_without_loading_a_model(self):
-        from src.segment.cellpose import DEFAULT_MODEL, model_name
+        from src.segment.cellpose import DEFAULT_MODEL
         assert DEFAULT_MODEL == "cpsam"
-        assert model_name() == "cpsam"
 
 
 class TestNullThreshold:
@@ -153,7 +152,7 @@ class TestNullThreshold:
 
     def test_threshold_falls_with_more_timepoints(self):
         """Chance correlation scales as 1/sqrt(T), so a longer recording must
-        get a lower threshold -- that is the whole point."""
+        get a lower threshold; that is the whole point."""
         from src.segment.correlation import null_threshold
         short = null_threshold(self._field(200, 0), tile=32)
         long = null_threshold(self._field(1600, 0), tile=32)
@@ -278,7 +277,8 @@ class TestOversizedSplitting:
 
         centres = sorted(tuple(np.mean(np.argwhere(labels == i), axis=0))
                          for i in range(1, labels.max() + 1))
-        for (y, x), (true_y, true_x) in zip(centres, [(32, 22), (32, 42)]):
+        for (y, x), (true_y, true_x) in zip(centres, [(32, 22), (32, 42)],
+                                    strict=True):
             assert abs(y - true_y) < 5
             assert abs(x - true_x) < 5
 

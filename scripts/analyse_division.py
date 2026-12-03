@@ -6,7 +6,7 @@ complementarity that is a negative result, and it invites the conclusion
 that the two detectors carry the same information.
 
 They do not. They are good at different halves of the task, and the
-experiment log already says so -- it scores every run under two matching
+experiment log already says so: it scores every run under two matching
 criteria:
 
     f1_centroid   a prediction matches a label when their centroids fall
@@ -84,7 +84,7 @@ def parse_args():
     # Defaults match scripts/analyse_hypotheses.py, so both halves of H1 are
     # read off the same recordings. 03.00 matters more here than anywhere
     # else: it is excluded *because* centroid matching saturates at its
-    # neuron density -- centroid F1 0.923 against IoU-50 F1 0.164 -- and
+    # neuron density (centroid F1 0.923 against IoU-50 F1 0.164), and
     # that ratio is the quantity this script reports. Including it would let
     # the one recording whose lenient score is known to be meaningless set
     # the scale of the effect.
@@ -128,7 +128,7 @@ def retention(by_metric, strict, method):
 
     Returned keyed by series so the comparison between methods can be
     paired. A recording where either score is missing, or where the lenient
-    score is too small to divide by, is absent rather than zero -- it is a
+    score is too small to divide by, is absent rather than zero, since it is a
     recording the question was not answerable on, not one where the answer
     was nothing.
     """

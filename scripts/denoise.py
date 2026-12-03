@@ -2,7 +2,7 @@
 
 H2a asks whether strengthening temporal evidence helps the temporal detector
 while leaving the morphological one alone. The denoiser is self-supervised --
-it trains on the recording itself and uses no labels -- so nothing about the
+it trains on the recording itself and uses no labels, so nothing about the
 ground truth enters here.
 
 This runs in the denoiser's own virtualenv, never in the pipeline's. The two
@@ -15,7 +15,7 @@ means anything.
 
 Denoising happens on the RAW movie, before motion correction, so the denoised
 arm goes through exactly the same pipeline as the raw one. The alternative --
-denoising the motion-corrected stack -- would either resample the frames
+denoising the motion-corrected stack, would either resample the frames
 twice or require the two arms to be corrected differently, and motion in
 these recordings is low enough (median frame-to-frame step under 1 px) that
 the denoiser is not fighting it.
@@ -41,7 +41,7 @@ import tifffile
 # invoked or what the working directory is.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.config import neurofinder_path, output_root
+from src.config import output_root
 from src.data_loading import load_neurofinder
 
 PATCH = 150

@@ -11,7 +11,7 @@
 # Why an isolated environment, and not the usual ~/.local
 # ------------------------------------------------------
 # Everything else in this project runs from packages in ~/.local with no
-# virtualenv between them -- cellpose 4.2.1.1 and the torch 2.14.1 it pulled
+# virtualenv between them: cellpose 4.2.1.1 and the torch 2.14.1 it pulled
 # in. A plain `pip install --user` of a denoiser's requirements can resolve to
 # a different torch and replace that one in place. Nothing would fail at
 # install time. The next Cellpose run would simply produce different numbers,
@@ -31,7 +31,7 @@
 # that is the hardest part of this install to get right. Downloading a second
 # torch and hoping it picks a compatible build is a worse bet than reusing
 # the one already proven here. Sharing them read-only is safe: with a venv
-# active, pip installs into the venv, never into ~/.local -- which the check
+# active, pip installs into the venv, never into ~/.local, which the check
 # below verifies rather than assumes.
 #
 # There is nothing to pip install. `pip install deepcad` from PyPI resolves
@@ -53,7 +53,7 @@ SOURCE="${DENOISE_SOURCE:-${WORK}/neuroseg/DeepCAD-RT}"
 REPO="${DENOISE_REPO:-https://github.com/cabooster/DeepCAD-RT}"
 # The commit H2a's denoised movies were produced with. `master` moving would
 # change what H2a measured without changing anything in this repository, and
-# H2a's result is a negative one -- "the denoiser destroyed the evidence" is
+# H2a's result is a negative one: "the denoiser destroyed the evidence" is
 # only checkable against the denoiser that did it.
 REF="${DENOISE_REF:-0f53a5e09b4355d03b5ab2d9923b6caa96ddd643}"
 # The importable root inside the clone: `deepcad` sits directly under it.
@@ -68,7 +68,7 @@ module load python/3.12-conda
 
 # Captured before any environment is activated, and always invoked with
 # PYTHONNOUSERSITE cleared. The main environment's packages live in
-# ~/.local, which that variable hides -- so a check that inherits it reports
+# ~/.local, which that variable hides, so a check that inherits it reports
 # everything missing and looks exactly like the catastrophe it is meant to
 # detect. An earlier version of this script did that and raised a false
 # alarm.
@@ -181,7 +181,7 @@ echo "=============================================================="
 # Imported lazily, deep inside a call, so no import probe can find them: the
 # loop below sees only what a module needs at import time. DeepCAD exports an
 # ONNX copy of the model every time it saves one, and torch 2.x's exporter
-# pulls in onnxscript when that runs -- a minute into training, long after
+# pulls in onnxscript when that runs, a minute into training, long after
 # every import has succeeded.
 python -m pip install --quiet onnxscript || {
     echo "Could not install onnxscript, which torch.onnx.export needs." >&2
@@ -318,7 +318,7 @@ echo
 if [[ "${BEFORE}" == "${AFTER}" ]]; then
     echo "UNCHANGED. Every logged run still reproduces."
 else
-    echo "CHANGED -- the main environment reports differently:"
+    echo "CHANGED: the main environment reports differently:"
     echo "  before: ${BEFORE}"
     echo "  after : ${AFTER}"
     echo

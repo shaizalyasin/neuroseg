@@ -6,7 +6,7 @@ that the projection is not activity-blind: a neuron that fires more is
 brighter in a time average, so a morphological detector inherits some activity
 dependence through its input.
 
-`check_visibility.py` tried to establish that by adjustment -- holding
+`check_visibility.py` tried to establish that by adjustment, holding
 Cellpose's own probability map fixed and refitting. That test does not work,
 and its own output shows why: on the six hand-drawn recordings the activity
 and visibility are uncorrelated (+0.007 [-0.062, +0.072]), so there is nothing
@@ -32,7 +32,7 @@ alone, so the correlation detector's slope must come out the same in both
 runs; whatever it does move is the floor below which a Cellpose difference
 means nothing.
 
-Needs runs at both projections on the same series -- see jobs/run_projection.sh.
+Needs runs at both projections on the same series; see jobs/run_projection.sh.
 Offline from the per-neuron tables once they exist: no GPU, no image data.
 
     python scripts/check_projection.py
@@ -81,8 +81,8 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=0)
     # The comparison spans two experiments: the max-projection runs are
     # logged under h3, the mean-projection half comes from h1. Everything
-    # else that logs a mean projection -- H2a's denoised arm, H2b's motion
-    # sweep -- ran later on the same recordings, so without this the newest
+    # else that logs a mean projection (H2a's denoised arm, H2b's motion
+    # sweep) ran later on the same recordings, so without this the newest
     # table for (series, mean) is a deliberately altered movie and the
     # result is a comparison with the perturbation rather than with the
     # projection.
@@ -99,7 +99,7 @@ def runs_by_projection(records):
     The projection is taken from the cellpose record: it is the only stage the
     setting affects, and the correlation record leaves the column empty.
     `analyse_neurons.py` names its table after the run group, so without this
-    the two projections' tables cannot be told apart -- and the ordinary
+    the two projections' tables cannot be told apart, and the ordinary
     loader keeps only the newest table per series, which would silently
     discard one half of every pair.
     """
@@ -244,7 +244,7 @@ def main():
           f"standard deviation")
 
     print("\n" + "-" * 76)
-    print(f"  Cellpose's activity slope, mean against max projection")
+    print("  Cellpose's activity slope, mean against max projection")
     print("-" * 76)
     print(f"  {'series':<8}{'protocol':<12}{'n':>5}{'mean':>9}{'max':>9}"
           f"{'change':>9}{'control':>10}")
@@ -314,9 +314,9 @@ def main():
             (first, a), (second, b) = sorted(intervals.items())
             overlap = a[1] <= b[2] and b[1] <= a[2]
             if overlap:
-                print(f"\n  The intervals overlap, so the two protocols are "
-                      f"not distinguished\n  here. The effect is present in "
-                      f"both.")
+                print("\n  The intervals overlap, so the two protocols are "
+                      "not distinguished\n  here. The effect is present in "
+                      "both.")
             else:
                 larger = first if a[0] > b[0] else second
                 print(f"\n  The effect is larger in the {larger} group and "

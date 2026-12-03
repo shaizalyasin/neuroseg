@@ -126,7 +126,7 @@ def baseline_floor(baseline: np.ndarray, quantile: float = 1.0,
     arbitrary fraction of the brightest pixel.
 
     The `max_fraction` term is a guard against a degenerate baseline. When the
-    baseline collapses, its positive values can themselves be denormal -- a
+    baseline collapses, its positive values can themselves be denormal, and a
     floor of 9.1e-16 was measured on an unsmoothed baseline, which sent dF/F
     to ~1e18. Anchoring to the brightest baseline keeps the floor on the scale
     of real fluorescence no matter how bad the low end gets. It is a safety
@@ -254,7 +254,7 @@ def compute_dff(stack, rate_hz: float = None, window_seconds: float = None,
             warnings.warn(
                 f"Baseline window ({window_frames} frames) "
                 f"is more than half the recording ({T} frames). "
-                f"Consider a shorter window."
+                "Consider a shorter window.", stacklevel=2
             )
 
         print(f"  dF/F: sliding window={window_frames} frames "
@@ -309,7 +309,7 @@ def compute_dff(stack, rate_hz: float = None, window_seconds: float = None,
         if p99 > 50:
             warnings.warn(
                 f"dF/F 99th percentile is {p99:.1f}, which suggests the "
-                f"baseline is still collapsing on dim pixels."
+                "baseline is still collapsing on dim pixels.", stacklevel=2
             )
 
     return result

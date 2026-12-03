@@ -2,7 +2,7 @@
 
 The zero point is where this can go wrong quietly. A zero-amplitude task
 injects nothing, so the pipeline records it as an unperturbed run with blank
-motion fields -- correct, but it means the baseline has to be recognised by
+motion fields, which is correct, but the baseline then has to be recognised by
 the absence of a value rather than by a zero. Miss it and every retention
 figure loses its denominator; attribute it to one component only and the
 other component has no baseline at all.
@@ -283,7 +283,7 @@ class TestOffsetControlCeiling:
 class TestExcessOverControl:
     """A motion arm's gap minus the gap resampling alone opens, at the same
     amplitude. The control turned out to be strongly amplitude-dependent --
-    +1.0% at 4 px, +13.2% at 8 px, +31.7% at 16 px on 02.00 -- so which
+    +1.0% at 4 px, +13.2% at 8 px, +31.7% at 16 px on 02.00, so which
     amplitude it is read at decides the answer."""
 
     @staticmethod
@@ -300,7 +300,7 @@ class TestExcessOverControl:
 
     def test_noise_counts_both_arms_seed_spreads(self):
         """The control is three seeds too, and at 8 px its own correlation
-        spread was 34% -- larger than the effect. Ignoring it would call a
+        spread was 34%, larger than the effect. Ignoring it would call a
         difference settled that its own control cannot resolve."""
         _, _, _, noise = excess_over_control(
             self.entry(0.347, 0.754, spread=0.05),
@@ -407,7 +407,7 @@ class TestVerdictFor:
 
 class TestSeedPairing:
     """`synthetic_shifts` draws the shift direction first, so one seed gives
-    every arm the identical displacement sequence -- drift seed 1 and
+    every arm the identical displacement sequence: drift seed 1 and
     roundtrip seed 1 are the same shifts. The direction decides how much
     content a shift pushes off the frame edge, which with edge replication is
     most of what the control costs, so it is a nuisance the arms share rather

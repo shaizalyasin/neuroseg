@@ -1,9 +1,9 @@
 """Cellpose segmentation: the morphology-only evidence source.
 
 Cellpose 4.x ignores `model_type` with a warning and always loads its single
-`cpsam` model, so the old `model_type="cyto3"` argument had no effect — June's
-log rows recording `cp_model=cyto3` were in fact `cpsam` runs. The model name
-is therefore read back off the loaded model rather than taken from the caller.
+`cpsam` model, so the `model_type="cyto3"` argument earlier runs passed had no
+effect: log rows recording `cp_model=cyto3` were in fact `cpsam` runs. The
+argument is gone, and `DEFAULT_MODEL` names the model that actually loads.
 """
 import numpy as np
 
@@ -31,11 +31,6 @@ def _get_model(pretrained_model: str, use_gpu: bool):
         _model_cache[key] = CellposeModel(pretrained_model=pretrained_model,
                                           gpu=use_gpu)
     return _model_cache[key]
-
-
-def model_name(pretrained_model: str = DEFAULT_MODEL) -> str:
-    """Name to record in the experiment log for a given request."""
-    return pretrained_model
 
 
 def segment_cellpose(image: np.ndarray,

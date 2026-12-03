@@ -2,7 +2,7 @@
 
 The prediction is a difference between two gains, not a gain. Denoising adds
 little to a time average, because averaging already suppresses independent
-noise, but it does restore a single pixel's time series -- which is what the
+noise, but it does restore a single pixel's time series, which is what the
 correlation map reads and nothing else in the pipeline does. So the temporal
 detector should gain and the morphological one should not, and what has to be
 reported is the gap between those two gains, paired within each recording.
@@ -15,7 +15,7 @@ is the quantity with the confound removed, and it is what this reports.
 
 The design is H3's, run the other way round. There, a more activity-sensitive
 input made the morphological detector more activity-biased on 18 of 18
-recordings while the temporal one moved not at all -- the projection never
+recordings while the temporal one moved not at all, because the projection never
 reaches it. Here the manipulation reaches the temporal detector and the claim
 is that the morphological one is the unmoved control. Each recording is
 compared with itself; the only difference between a pair is the movie.
@@ -143,7 +143,7 @@ def runs_by_arm(records, hypothesis):
     """Map each run group to its series, arm and time, for the tables.
 
     `analyse_neurons.py` names its table after the run group, so without
-    this the two arms' tables cannot be told apart -- and the ordinary loader
+    this the two arms' tables cannot be told apart, and the ordinary loader
     keeps only the newest table per series, which would silently discard one
     half of every pair. The arm is read from the cellpose record because both
     records of a run carry the same movie source, and taking it from one of
@@ -296,7 +296,7 @@ def report_difference(gains, differences):
     else:
         print("\n  The MORPHOLOGICAL detector gains more, which is the")
         print("  opposite of the prediction. Before reporting it, check")
-        print("  whether the denoiser altered the time average -- it should")
+        print("  whether the denoiser altered the time average; it should")
         print("  barely move, and if it did, the manipulation was not the")
         print("  one described.")
 
@@ -336,7 +336,7 @@ def report_rescued(tables, series_list, measure):
     if quieter:
         values = np.array(quieter, dtype=float)
         _, low, high = bootstrap_ci(values)
-        print(f"\n  Gained neurons are this much more active than the ones")
+        print("\n  Gained neurons are this much more active than the ones")
         print(f"  still missed: {values.mean():+.2f} "
               f"[{low:+.2f}, {high:+.2f}] over {len(values)} recordings.")
         if high < 0:

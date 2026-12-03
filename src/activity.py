@@ -313,7 +313,7 @@ def logistic_bias(activity: np.ndarray, detected: np.ndarray,
 
         This matters for the comparison between methods. A detector that
         misses dim, small cells will look activity-biased, because dim small
-        cells are also less active -- activity stands in for visibility.
+        cells are also less active, so activity stands in for visibility.
         Adjusting for size and brightness separates a genuine activity
         dependence from that confound.
 
@@ -324,8 +324,8 @@ def logistic_bias(activity: np.ndarray, detected: np.ndarray,
         'covariate_slopes' (empty without covariates).
         Slope is NaN when it is not identifiable (all detected, or none).
 
-        Perfectly separable data -- every neuron above some activity detected
-        and every one below it missed -- has no finite maximum-likelihood
+        Perfectly separable data, every neuron above some activity detected
+        and every one below it missed, has no finite maximum-likelihood
         slope. The fit then returns a large slope with `converged` False,
         which should be read as "bias too strong to quantify from this
         sample", not as a failure.

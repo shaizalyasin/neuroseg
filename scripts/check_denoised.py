@@ -8,7 +8,7 @@ scores drop for a reason that has nothing to do with evidence sources.
 
 That is not hypothetical. DeepCAD-RT's inference stage normalises its
 output over the whole movie before writing it, and dF/F is NOT invariant to
-an affine change of intensity -- shifting the offset changes F0, which
+an affine change of intensity: shifting the offset changes F0, which
 changes dF/F0 per pixel by a different factor everywhere. The correlation
 map reads those traces directly, so it suffers most, which looks exactly
 like "denoising hurt the temporal detector" and is really "the baseline
@@ -123,7 +123,7 @@ def evidence_separation(stack, regions, shape):
     pixel's trace resemble its neighbours', so the map rises towards 1
     everywhere and flattens. The level looks fine, the traces look
     plausible, and a quantile threshold on a flat map selects essentially
-    arbitrary pixels -- which is a score of nearly zero with nothing in the
+    arbitrary pixels, which is a score of nearly zero with nothing in the
     logs to explain it.
 
     Computed on the stack rather than on dF/F. Pearson correlation between
@@ -210,7 +210,7 @@ def check(series, root, frames, skip_map=False):
 
     # The decisive evidence for a wrapped cast. A value that wrapped was a
     # small negative number, and small negative numbers come out of dim
-    # pixels -- so if the voxels sitting on the ceiling are DIM in the raw
+    # pixels, so if the voxels sitting on the ceiling are DIM in the raw
     # recording, the cast wrapped. If they are the brightest pixels, they
     # are genuine saturation and a different problem.
     where_raw = float("nan")
@@ -226,8 +226,8 @@ def check(series, root, frames, skip_map=False):
         for name, stack in (("raw", raw[:n]), ("denoised", denoised[:n])):
             maps[name] = evidence_separation(stack, regions, raw.shape[1:])
         if maps["raw"] and maps["denoised"]:
-            print(f"\n  Neighbour-correlation map, the quantity the temporal"
-                  f" detector thresholds")
+            print("\n  Neighbour-correlation map, the quantity the temporal"
+                  " detector thresholds")
             print(f"  {'':<10}{'in neurons':>13}{'background':>13}"
                   f"{'gap':>9}{'spread':>9}{'gap/spread':>12}")
             for name in ("raw", "denoised"):
@@ -288,8 +288,8 @@ def verdict(results):
     if smoothed:
         print("  Traces disagree with the raw movie AND most of the "
               "temporal range\n  is gone: " + ", ".join(smoothed))
-        print("  Disagreement alone would be expected -- removing noise "
-              "decorrelates\n  a noise-dominated trace by design -- but "
+        print("  Disagreement alone would be expected, since removing noise "
+              "decorrelates\n  a noise-dominated trace by design, but "
               "losing the range with it\n  means the signal went too. "
               "Rescaling cannot recover this; it needs\n  different "
               "training settings.")

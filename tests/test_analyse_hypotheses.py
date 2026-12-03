@@ -315,7 +315,8 @@ class TestConstants:
 def write_table(directory, group, n_events, detected):
     """A per-neuron table named the way analyse_neurons.py names them."""
     lines = ["neuron,n_events,peak_dff,detected_cellpose,detected_correlation"]
-    for i, (events, found) in enumerate(zip(n_events, detected), start=1):
+    for i, (events, found) in enumerate(zip(n_events, detected,
+                                        strict=True), start=1):
         lines.append(f"{i},{events},{events * 0.3:.3f},True,{found}")
     path = directory / f"neurons_{group}.csv"
     path.write_text("\n".join(lines))
@@ -670,7 +671,7 @@ class TestRunsFromOtherExperimentsStayOut:
 
     That is not hypothetical. H2a's denoised arm scored cellpose 0.282 and
     correlation 0.056 on 00.00 against H1's 0.577 and 0.304, while fusion
-    kept its own value because H2a never ran fusion -- which turned "fusion
+    kept its own value because H2a never ran fusion, which turned "fusion
     does not beat the better single detector" into "fusion wins on 17 of
     18", with nothing in the output to show it.
     """

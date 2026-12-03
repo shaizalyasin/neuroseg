@@ -16,13 +16,13 @@ import json
 import os
 import subprocess
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import yaml
 
-from src.config import experiments_root, output_root
+from src.config import experiments_root
 
 CONFIGS_DIRNAME = "configs"
 METRICS_DIRNAME = "metrics"
@@ -55,7 +55,7 @@ _NON_SCALAR_KEYS = ("matches_centroid",)
 
 def new_uid() -> str:
     """Collision-free run identifier, safe from concurrent SLURM jobs."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     job = os.environ.get("SLURM_JOB_ID")
     task = os.environ.get("SLURM_ARRAY_TASK_ID")
     suffix = uuid.uuid4().hex[:6]
@@ -73,7 +73,7 @@ def git_commit() -> str:
     try:
         result = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
             cwd=Path(__file__).resolve().parent.parent,
         )
         if result.returncode == 0:
@@ -135,7 +135,7 @@ def log_run(uid: str, config: dict, metrics: dict,
     """
     record = {
         "uid": uid,
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_commit": git_commit(),
         "slurm_job_id": os.environ.get("SLURM_JOB_ID", ""),
         **config,

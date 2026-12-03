@@ -119,7 +119,10 @@ class TestComputeDff:
         """Clipping at [-1, 20] destroyed the peak amplitudes H3 measures."""
         stack = np.ones((20, 10, 10), dtype=np.float32) * 100
         stack[10] = 100000.0
-        result = compute_dff(stack, rate_hz=8.0, window_seconds=1.0)
+        # A 1000-fold transient is far outside anything real, so the
+        # collapsing-baseline warning firing here is the guard working.
+        with pytest.warns(UserWarning, match="99th percentile"):
+            result = compute_dff(stack, rate_hz=8.0, window_seconds=1.0)
         assert result.max() > 20.0
 
     def test_clip_when_asked(self):
@@ -196,8 +199,12 @@ class TestSlidingBaseline:
         stack = rng.standard_normal((60, 8, 8)).astype(np.float32) * 5 + 100
         slow = compute_dff(stack, baseline="sliding", rate_hz=3.0,
                            window_seconds=4.0)
-        fast = compute_dff(stack, baseline="sliding", rate_hz=8.0,
-                           window_seconds=4.0)
+        # The same 4 s is 32 frames at 8 Hz, over half this 60-frame
+        # fixture, so the window-too-long warning is expected here and is
+        # itself the rate conversion being applied.
+        with pytest.warns(UserWarning, match="more than half the recording"):
+            fast = compute_dff(stack, baseline="sliding", rate_hz=8.0,
+                               window_seconds=4.0)
         assert not np.allclose(slow, fast)
 
 
@@ -273,7 +280,6 @@ class TestMotionCorrectInPlace:
         assert motion_correct(stack, in_place=True) is stack
 
     def test_not_in_place_leaves_input_alone(self):
-        rng = np.random.default_rng(0)
         base = np.zeros((24, 24), dtype=np.float32)
         base[8:16, 8:16] = 10.0
         stack = np.stack([base, np.roll(base, 2, axis=0)])

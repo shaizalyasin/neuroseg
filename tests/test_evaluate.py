@@ -4,7 +4,7 @@ The expected values in TestAgainstReference were produced by running the real
 `neurofinder` 1.1.1 package (with its `numpy.NaN` import patched, that being
 its only numpy-2 incompatibility) on the same inputs. They pin our
 reimplementation to the published benchmark's behaviour, so they must not be
-adjusted to match a code change — a disagreement means the code is wrong.
+adjusted to match a code change: a disagreement means the code is wrong.
 """
 
 import numpy as np

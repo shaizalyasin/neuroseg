@@ -60,8 +60,8 @@ def normalise_image(image: np.ndarray, low: float = 1.0,
                     high: float = 99.0) -> np.ndarray:
     """Scale an image to [0, 1] on a robust percentile range.
 
-    Each fusion channel has a different unit -- fluorescence counts, counts of
-    variation, and a correlation coefficient -- so they are put on a common
+    Each fusion channel has a different unit (fluorescence counts, counts
+    of variation, and a correlation coefficient), so they are put on a common
     scale before being stacked, rather than letting the brightest channel
     dominate.
     """
@@ -81,7 +81,7 @@ def fusion_channels(mean_image: np.ndarray,
 
     Channel order is mean, standard deviation, correlation: morphology,
     activity magnitude, and temporal synchrony. The maximum projection is
-    deliberately left out -- it is largely redundant with mean and standard
+    deliberately left out: it is largely redundant with mean and standard
     deviation, and it is activity-biased in a way that would confound the
     activity-bias analysis.
 

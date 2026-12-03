@@ -34,7 +34,7 @@
 # resamples every frame twice, and that alone costs a correlation map more
 # than a time average. `constant` displaces every frame alike; `roundtrip`
 # applies an arm's own displacement forwards then backwards. Each motion arm
-# needs its OWN round trip -- jitter and drift are uncorrelated at the same
+# needs its OWN round trip, because jitter and drift are uncorrelated at the same
 # seed, so one cannot price the other. `constant` is only readable below the
 # 5 px matching radius. docs/experiments.md has the full argument and how to
 # read an arm against its control.

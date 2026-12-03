@@ -28,7 +28,7 @@ from src.config import (neurofinder_path, output_root,
 from src.data_loading import area_bounds_px, pixels_per_micron
 from src.evaluate import score
 from src.regions import labels_to_regions, regions_from_json
-from src.segment.correlation import quantile_threshold, segment_correlation
+from src.segment.correlation import segment_correlation
 from src.splits import HELDOUT_LABS, TRAIN_LABS, lab_of
 
 DEFAULT_PERCENTILES = (85.0, 88.0, 90.0, 92.0, 94.0, 96.0, 98.0, 99.0)

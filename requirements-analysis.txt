@@ -1,7 +1,7 @@
 # Enough to verify the results and run the tests, and no more.
 #
 # requirements.txt additionally installs cellpose, which pulls in torch and
-# the whole CUDA stack -- about 3 GB that takes a long time to unpack on a
+# the whole CUDA stack, about 3 GB that takes a long time to unpack on a
 # shared filesystem. None of it is needed to read the experiment log:
 # `src/segment/cellpose.py` imports the package inside the function that
 # segments, so nothing imports it until a real detection run.

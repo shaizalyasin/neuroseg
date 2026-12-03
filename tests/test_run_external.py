@@ -2,8 +2,8 @@
 
 The external recording is the only evidence in this project that the
 findings survive outside Neurofinder, so its summary numbers have to mean
-what they say. The pipeline stages are not retested here -- they are the
-same functions the Neurofinder runs use -- only the reporting this script
+what they say. The pipeline stages are not retested here, since they are
+the same functions the Neurofinder runs use, only the reporting this script
 adds on top.
 """
 import numpy as np
@@ -116,7 +116,7 @@ class TestShortRecordingGuard:
 class TestLabelAlignment:
     """A dataset often ships several processed copies of one field, and the
     labels belong to exactly one. Scoring against the wrong copy returns
-    almost zero, which reads as a detector that does not generalise -- the
+    almost zero, which reads as a detector that does not generalise, the
     failure this guard exists to make loud."""
 
     @staticmethod

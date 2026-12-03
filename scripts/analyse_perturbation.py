@@ -19,7 +19,7 @@ Two things make the curves readable rather than merely downward:
   their spread is GPU non-determinism, not motion. That is the floor: a drop
   smaller than it is not a drop.
 - `motion_recovery`, logged per run. Without it a curve says only that scores
-  fell. With it, a fall can be attributed -- correction held and the detector
+  fell. With it, a fall can be attributed: correction held and the detector
   still suffered, or correction broke down and took both with it.
 
 Reads the experiment log only. No GPU, no image data.
@@ -27,6 +27,7 @@ Reads the experiment log only. No GPU, no image data.
     python scripts/analyse_perturbation.py
 """
 import argparse
+import contextlib
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -59,8 +60,8 @@ METHODS = ("correlation", "cellpose")
 # detections. Past the radius the arm stops measuring blur and reports the
 # radius: both detectors collapse together, to the same value, because the
 # failure is in the matching step downstream of both. Its logged
-# motion_recovery is an artifact of the same mechanism -- the residual is
-# measured against the displaced mean as well -- and is not reported here.
+# motion_recovery is an artifact of the same mechanism (the residual is
+# measured against the displaced mean as well) and is not reported here.
 COMPONENTS = ("jitter", "drift", "constant",
               "roundtrip_jitter", "roundtrip_drift")
 # In preference order: the first one actually present is used for the summary
@@ -78,7 +79,7 @@ MATCHED_CONTROL = {"jitter": "roundtrip_jitter", "drift": "roundtrip_drift"}
 OFFSET_CONTROLS = {"constant": CENTROID_THRESHOLD_PX}
 MOTION_COMPONENTS = ("jitter", "drift")
 # What F1 is made of. A fall in precision and a fall in recall cost it the
-# same and mean opposite things -- neurons invented against neurons missed --
+# same and mean opposite things, neurons invented against neurons missed,
 # and the resampling control turned out to need the distinction.
 PARTS = ("precision_centroid", "recall_centroid")
 HYPOTHESIS = "h2b"
@@ -103,7 +104,7 @@ def amplitude_of(record):
     """The injected amplitude, and which component it belongs to.
 
     A zero-amplitude task injects nothing, so the pipeline records it as an
-    unperturbed run with blank motion fields -- which is correct, and means
+    unperturbed run with blank motion fields, which is correct, and means
     the zero point has to be recognised by its absence rather than by a zero.
     It serves as the zero of both components.
     """
@@ -171,7 +172,7 @@ def load_sweep(records, hypothesis, series, metric):
         # the same for every arm given the same seed: drift seed 1 and
         # roundtrip seed 1 are byte-identical displacement sequences. That
         # makes the seed a pairing key, and pairing on it cancels the
-        # direction -- which is the dominant nuisance here, because the
+        # direction, which is the dominant nuisance here, because the
         # direction decides how many frame edges a shift pushes content off.
         try:
             seed = int(record.get("motion_seed"))
@@ -195,11 +196,11 @@ def load_sweep(records, hypothesis, series, metric):
                         component_value)
 
         if component is not None:
-            try:
+            # Blank on a run with no motion stage, and on a roundtrip,
+            # which leaves nothing to recover. Both are expected.
+            with contextlib.suppress(TypeError, ValueError):
                 recovery[(component, amplitude)].append(
                     float(record.get("motion_recovery")))
-            except (TypeError, ValueError):
-                pass
 
     return (points, recovery, parts, by_seed,
             sorted(s for s in seen_series if s))
@@ -363,8 +364,8 @@ def excess_over_control(entry, control):
     responsible for.
 
     At the same amplitude, not at the control's largest. The control's gap
-    turned out to depend strongly on amplitude -- +1.0% at 4 px, +13.2% at
-    8 px, +31.7% at 16 px on 02.00 -- so a single figure taken from one end
+    turned out to depend strongly on amplitude (+1.0% at 4 px, +13.2% at
+    8 px, +31.7% at 16 px on 02.00), so a single figure taken from one end
     of it is wrong everywhere else, and taking it from the far end charged an
     8 px comparison with 16 px of resampling.
 
@@ -384,7 +385,7 @@ def paired_excess(entry, control):
     """The same excess, formed seed by seed before averaging.
 
     The seed fixes the whole displacement sequence, and how much damage a
-    given sequence does varies a lot between draws -- at 8 px the drift
+    given sequence does varies a lot between draws: at 8 px the drift
     control's own correlation range is a third of its score, larger than the
     effect being tested. For an arm whose control round trips that same
     sequence, that variation is a nuisance the two share rather than real
@@ -395,7 +396,7 @@ def paired_excess(entry, control):
     nothing here can check it, so the caller must not pass an unmatched one.
     Jitter and a drift round trip at the same seed are uncorrelated, and
     pairing them cancels nothing while still shrinking a three-seed range by
-    chance -- which is how an 8 px jitter row came to be reported as settled
+    chance, which is how an 8 px jitter row came to be reported as settled
     with a tenth of its real noise.
 
     Returns the per-seed excesses, or None when the two arms do not share at
@@ -446,7 +447,7 @@ def report_sides(entries, amplitude):
 
     A gap says the two detectors ended up further apart; it does not say the
     temporal one fell. On 02.00 at 4 px most of it is the morphological
-    detector IMPROVING -- injecting motion and correcting it dithers the
+    detector IMPROVING: injecting motion and correcting it dithers the
     sampling grid, which reduces fixed-pattern noise in a time average, and
     that is what Cellpose reads. "Motion damages temporal evidence" and
     "correcting motion improves morphological evidence" predict the same gap
@@ -562,7 +563,7 @@ def report_control(control, part_points=None):
             rows.append((amplitude, precision, recall))
     if not rows:
         return
-    print(f"\n  Does the temporal detector miss neurons or invent them?")
+    print("\n  Does the temporal detector miss neurons or invent them?")
     print(f"  {'px':>7}{'precision':>12}{'recall':>9}")
     for amplitude, precision, recall in rows:
         print(f"  {amplitude:>7g}{precision:>12.3f}{recall:>9.3f}")
@@ -574,7 +575,7 @@ def report_control(control, part_points=None):
         print("  regions, rather than hiding neurons. Frames are shifted with")
         print("  edge replication, so a band the width of the shift becomes")
         print("  constant, and constant pixels correlate perfectly with their")
-        print("  neighbours -- which is what the correlation map thresholds "
+        print("  neighbours, which is what the correlation map thresholds "
               "on.")
     elif lost_recall > 2 * max(lost_precision, 1e-9):
         print("  Recall falls and precision holds: resampling blurs the")
@@ -647,7 +648,7 @@ def main():
     arms = {name: by_name[name] for name in MOTION_COMPONENTS}
 
     # Each arm against a round trip of its OWN displacement where that was
-    # run, and against the best available control otherwise -- unpaired,
+    # run, and against the best available control otherwise, unpaired,
     # because an unmatched control shares no draw to cancel.
     fallback = by_name[present[0]]
     controls, matched = {}, {}

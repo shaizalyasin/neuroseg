@@ -257,7 +257,7 @@ def main():
         print(f"  {'predictor':<30}{'r':>8}{'p':>10}{'n':>5}")
         outcome = [entry[target] for entry in rows.values()]
         ranked = []
-        for name, description in PREDICTORS:
+        for name, _description in PREDICTORS:
             r, p, n = pearson([entry[name] for entry in rows.values()],
                               outcome)
             ranked.append((abs(r) if np.isfinite(r) else -1, name, r, p, n))

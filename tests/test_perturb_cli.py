@@ -1,7 +1,7 @@
 """Tests for H2's manipulation where it meets the pipeline.
 
 The round-trip tests carry the risk. A perturbed run whose config reproduces
-as a clean one would not fail -- it would succeed and silently report a
+as a clean one would not fail: it would succeed and silently report a
 different experiment, which is worse than an error, and it would do it to the
 one claim the project makes about every row it logs.
 """

@@ -10,9 +10,9 @@ Motion is generated in two components rather than one amplitude, because
 they are expected to damage different evidence:
 
 - `jitter` moves the field frame to frame, so a pixel's time series stops
-  being one neuron's -- what the correlation map reads.
+  being one neuron's, which is what the correlation map reads.
 - `drift` moves it slowly end to end. Local correlation survives, but a time
-  projection smears -- what Cellpose reads.
+  projection smears, which is what Cellpose reads.
 
 Both are specified in the units `scripts/measure_motion.py` reports, so a
 sweep can be placed against the real recordings rather than against
@@ -182,8 +182,8 @@ def apply_roundtrip(stack: np.ndarray, shifts: np.ndarray,
     """Resample twice with the given displacements and no net movement.
 
     This is the control the `constant` kind cannot be above the centroid
-    matching radius. A real motion arm resamples each frame twice -- once
-    injecting, once correcting -- and that alone costs the detectors
+    matching radius. A real motion arm resamples each frame twice, once
+    injecting and once correcting, and that alone costs the detectors
     something: on 02.00 at 16 px it costs the correlation map 30% of its
     recall while leaving Cellpose untouched. Measuring that needs a stack
     put through the same two resamplings with the same subpixel phases but

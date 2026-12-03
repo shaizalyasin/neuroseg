@@ -1,7 +1,6 @@
 """Tests for src/traces.py"""
 
 import numpy as np
-import pytest
 
 from src.traces import compute_snr, extract_traces, trace_dff
 

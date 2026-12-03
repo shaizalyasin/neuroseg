@@ -93,7 +93,7 @@ def match_centroids(gt_regions: list,
         # then drop any that the assignment was forced to take anyway.
         cost = np.where(distances < threshold, distances, 1e9)
         rows, cols = linear_sum_assignment(cost)
-        for row, col in zip(rows, cols):
+        for row, col in zip(rows, cols, strict=True):
             if distances[row, col] < threshold:
                 matches[row] = int(col)
         return matches

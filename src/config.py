@@ -9,6 +9,7 @@ On the cluster:
     export NEUROSEG_OUTPUT=$WORK/neuroseg/output
 """
 import os
+import sys
 from pathlib import Path
 
 ENV_DATA = "NEUROSEG_DATA"
@@ -89,9 +90,6 @@ def warn_if_paths_unset(stream=None) -> list:
 
     Returns the names of the variables that were missing.
     """
-    import os
-    import sys
-
     stream = stream if stream is not None else sys.stderr
     missing = [name for name in (ENV_DATA, ENV_OUTPUT)
                if not os.environ.get(name)]

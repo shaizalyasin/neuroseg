@@ -1,8 +1,8 @@
 """Tests for pinning a per-neuron table to the run that produced it.
 
 `analyse_neurons.py` used to describe "the newest run for this series". When
-two arrays touch one recording at once -- a projection sweep and a motion
-sweep both running 02.00 -- newest means whichever finished last, so a job
+two arrays touch one recording at once (a projection sweep and a motion
+sweep both running 02.00), newest means whichever finished last, so a job
 writes a table describing someone else's run. That is what happened: 02.00's
 max-projection table was attributed to a motion-sweep run, and the result was
 a missing pair with no error and no warning anywhere.
@@ -29,7 +29,7 @@ def two_method_group(uid, series, timestamp):
 @pytest.fixture
 def racing_groups():
     """A projection run and a motion run on the same recording, the motion
-    one finishing later -- the situation that lost 02.00's table."""
+    one finishing later, the situation that lost 02.00's table."""
     records = (two_method_group("projection-run", "02.00", "2026-11-19T14:30")
                + two_method_group("motion-run", "02.00", "2026-11-19T14:52"))
     return group_runs(records)

@@ -17,13 +17,13 @@ throughout:
     offset  0   magic 'Iout'
             4   version (short)
             6   type (byte)
-            8   top, left, bottom, right (4 shorts) -- bounding box
+            8   top, left, bottom, right (4 shorts), the bounding box
            16   n coordinates (short)
            64   n x-offsets, then n y-offsets (shorts), relative to
                 (left, top)
 
 The stored coordinates trace the cell's outline. The project's region form
-is the filled interior -- every pixel of the cell, as regions.json gives --
+is the filled interior, every pixel of the cell as regions.json gives it,
 so the outline is rasterised here.
 """
 import struct
@@ -132,7 +132,7 @@ def read_roi_folder(directory, shape=None, strict: bool = True) -> list:
     """Every .roi file in a directory, as a region list.
 
     Sorted by filename, because `src.regions` treats list order as
-    authoritative -- centroid matching is greedy in ground-truth order, so
+    authoritative: centroid matching is greedy in ground-truth order, so
     an unstable order would quietly change the score between runs.
 
     Parameters

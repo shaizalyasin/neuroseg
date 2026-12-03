@@ -17,7 +17,7 @@
 # more activity-sensitive input makes it more biased, on 18 of 18 recordings.
 # That says the morphological detector reads a time summary and little else.
 # H2a is the other direction of the same claim. Denoising adds nothing to a
-# time average -- averaging already suppresses noise -- but it does restore a
+# time average, since averaging already suppresses noise, but it does restore a
 # single pixel's time series, which is what the correlation map reads. So the
 # temporal detector should gain and the morphological one should not, and the
 # gap between those two gains is the result.
@@ -32,7 +32,7 @@
 # submissions differs in more than the movie: a different commit, a different
 # node, a different cellpose version. Re-running the raw arm costs 19 tasks
 # of about 20 minutes and makes the pair self-contained, which is the whole
-# design of H2 -- each recording compared with itself, one thing changed.
+# design of H2: each recording compared with itself, one thing changed.
 #
 # Tasks 0-18 are the raw arm, 19-37 the denoised arm, in the series order
 # run_all.sh and run_denoise.sh both use. Index + 19 is the same recording's

@@ -6,7 +6,7 @@ activity-blind, yet its slope is positive on 15 of 18 recordings.
 
 Step 1 here measures the premise behind the obvious explanation: whether a
 neuron that fires more is in fact brighter where Cellpose looks. That is worth
-measuring and the answer is interesting -- it depends entirely on how the
+measuring and the answer is interesting: it depends entirely on how the
 recording was labelled.
 
 Step 2 ONCE CLAIMED MORE THAN IT CAN. It was written to test the mechanism by
@@ -15,7 +15,7 @@ slope, and read a collapse as the bias having been inherited through the
 input. That inference does not hold, and this script's own output is what
 showed it. On the six hand-drawn recordings activity and visibility are
 uncorrelated (+0.007 [-0.062, +0.072]), so there is nothing for visibility to
-mediate -- and Cellpose's slope still moved by -0.902.
+mediate, and Cellpose's slope still moved by -0.902.
 
 Two reasons, both fatal to the inference:
 
@@ -58,7 +58,7 @@ from src.config import neurofinder_path, output_root, warn_if_paths_unset
 from src.logger import load_runs
 from src.regions import regions_from_json
 from src.splits import SATURATED_METRIC_SERIES, label_protocol
-from scripts.analyse_hypotheses import as_bool, bootstrap_ci
+from scripts.analyse_hypotheses import bootstrap_ci
 from scripts.check_projection import columns_from, tables_by_projection
 
 MEASURE = "n_events"
@@ -120,7 +120,7 @@ def standardised(values):
     A raw probability map is a network output whose scale differs from image
     to image, so the same number means different things in two recordings.
     Standardising within a recording is what makes a covariate slope
-    comparable across them -- and is the step whose absence let the pooled
+    comparable across them, and is the step whose absence let the pooled
     version of this test go wrong.
     """
     values = np.asarray(values, dtype=float)
@@ -246,7 +246,7 @@ def main():
               "\n  truncates the range and flattens the correlation.")
 
     print("\n" + "-" * 74)
-    print("  Step 2. DIAGNOSTIC ONLY -- holding visibility fixed")
+    print("  Step 2. DIAGNOSTIC ONLY: holding visibility fixed")
     print("-" * 74)
     print(f"  {'series':<8}{'cellpose':>10}{'+ vis':>9}{'change':>9}"
           f"{'  |':>3}{'correlation':>13}{'+ vis':>9}{'change':>9}")

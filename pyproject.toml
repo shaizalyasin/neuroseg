@@ -27,3 +27,26 @@ packages = ["src", "src.segment", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A warning the suite does not assert is a warning nobody reads. Tests that
+# exercise a guard deliberately use pytest.warns instead.
+filterwarnings = ["error::UserWarning"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["experiments"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "B", "UP", "C4", "SIM", "RET", "PIE"]
+ignore = [
+    # Research code: a long print or a long docstring line is not a defect,
+    # and the pipeline entry points genuinely take many parameters.
+    "E501",
+    # main.py and the analysis scripts must select a matplotlib backend
+    # before importing pyplot, which has to happen after the other imports.
+    "E402",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Fixtures are requested by name and used for their side effect, and a test
+# reads better with its setup inline than behind a context manager.
+"tests/*" = ["SIM115"]
