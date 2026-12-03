@@ -8,8 +8,8 @@ do not.
 
 Both are pixel-level. A model that fuses a cluster of adjacent somata into one
 blob covers almost all the right pixels and scores well, while having detected
-the wrong number of cells. On densely packed fields — exactly where the
-interesting comparisons happen — that failure is invisible to a pixel metric.
+the wrong number of cells. On densely packed fields, which is where the
+comparisons here are decided, that failure is invisible to a pixel metric.
 
 Dice, mean IoU and a global method-versus-method IoU were all removed for this
 reason.
@@ -33,7 +33,7 @@ are comparable to published scores. Read off the `neurofinder` 1.1.1 and
   prediction's pixels falling inside the ground-truth region. Both are
   averaged over matched pairs only.
 
-Greedy-in-order is not an approximation of something better — it is what the
+Greedy-in-order is not an approximation of something better. It is what the
 benchmark does, and reproducing published numbers means reproducing it.
 Optimal assignment via `scipy.optimize.linear_sum_assignment` is available in
 `match_centroids(method="optimal")` but is never used for headline numbers,
@@ -49,7 +49,7 @@ algorithm is reimplemented in `src/evaluate.py`.
 
 That reimplementation is **verified against the real package**. The genuine
 package was run with its single incompatible import patched, on 14 cases built
-from real `02.00` ground truth — exact matches, uniform shifts, jitter,
+from real `02.00` ground truth: exact matches, uniform shifts, jitter,
 subsets, grown and shrunk regions, spurious extra detections, reversed
 ordering, and densely packed clusters where the greedy rule matters. Every
 case agreed to within **4.4e-16**. Three further cases (empty prediction,
@@ -73,8 +73,8 @@ are reported rather than choosing whichever flatters a result.
 ## Region representation
 
 Ground truth is kept as a list of coordinate arrays, not as a label image.
-A label image cannot represent two neurons that share a pixel — one simply
-overwrites the other, silently losing a neuron — and it discards file order,
+A label image cannot represent two neurons that share a pixel, since one
+overwrites the other and a neuron is silently lost, and it discards file order,
 which the greedy matching rule depends on. Label images are derived on demand
 for visualisation and for pixel-level metrics.
 
@@ -96,7 +96,7 @@ it actually covers.
 
 `03.00` is past that point. It holds 621 neurons at 1.7007 px/um with a median
 labelled area of 131 px, so a cell is about 12.9 px across and neighbours sit
-roughly 10 px apart -- about twice the matching tolerance. The same
+roughly 10 px apart, about twice the matching tolerance. The same
 predictions score:
 
 | metric | 03.00 |
@@ -105,7 +105,7 @@ predictions score:
 | IoU-50 F1 | 0.164 |
 
 Those cannot both describe the same segmentation. The centroid metric has
-saturated; the overlap metric is the honest one.
+saturated, and the overlap metric is the one to read.
 
 `03.00` is therefore still run, scored and logged, and excluded from pooled
 hypothesis results with that reason recorded in `src/splits.py`. The exclusion
@@ -114,16 +114,16 @@ not depend on remembering a flag; `--include-all` puts it back for
 inspection. This is a limit of the benchmark's matching rule, not of the
 recording, and it is the reason IoU is reported alongside throughout.
 
-`04.01` is a separate case and is **not** excluded. Its metric is sound; only
+`04.01` is a separate case and is not excluded. Its metric is sound; only
 its frame rate differs (3 Hz against 7-8 Hz). The analysis pools it and prints
 a note saying so.
 
 ## Activity bias, and why the slopes are paired
 
 H3 asks whether a detector's recall depends on how active a neuron is. For
-each labelled neuron the per-neuron table records an activity score -- event
+each labelled neuron the per-neuron table records an activity score (event
 count and peak dF/F, reported separately because they disagree for a neuron
-with one large transient -- and whether each method detected it. Detection is
+with one large transient) and whether each method detected it. Detection is
 then regressed on activity by logistic regression, and the fitted slope is the
 bias statistic. Activity is standardised, so a slope reads as the change in
 log-odds of detection per standard deviation of activity and is comparable
@@ -161,5 +161,5 @@ Two confounds were checked rather than assumed away:
 
 A logistic fit has no finite slope when every neuron is detected, or none is.
 That is reported as not identifiable rather than as a slope of zero, and such
-draws are dropped from the bootstrap instead of being counted as no bias --
+draws are dropped from the bootstrap instead of being counted as no bias:
 "too strong to quantify from this sample" is not the same as "no effect".

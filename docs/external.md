@@ -26,7 +26,7 @@ sizes, trace SNR and how far the two detectors agree with each other.
 
 Only the first is a labelled population of cell bodies, which is the task
 this project addresses, so it carries the result. The other two are
-reported because what they expose is worth knowing.
+reported because of what they expose.
 
 ## The labelled result
 
@@ -38,13 +38,13 @@ Zebrafish against Neurofinder, both scored identically:
 | correlation | 0.169 | 0.346 |
 | fusion_channels | 0.618 | 0.528 |
 
-Cellpose scores **higher** on a different organism, indicator, microscope,
+Cellpose scores higher on a different organism, indicator, microscope,
 lab and annotation convention than on the benchmark it was measured
 against. Morphological evidence transfers.
 
 The correlation map falls by half, but its precision is **0.881** against a
 recall of 0.093: it finds few cells and is right about nearly all of them.
-That is the same division of labour H1 reports, at an extreme — temporal
+That is the same division of labour H1 reports, at an extreme: temporal
 evidence locates a small, confident subset.
 
 ### Two Neurofinder models, tested out of sample
@@ -63,7 +63,7 @@ That is one point and the agreement to 0.002 is partly luck. The claim is
 that the result is consistent with the model, not that a single recording
 validates it.
 
-**The temporal model fails, and the reason is the useful part.** Events per
+**The temporal model fails, and the reason is informative.** Events per
 neuron per 1000 frames is the strongest Neurofinder predictor of temporal
 F1 (r = +0.734), and the zebrafish sits *inside* its fitted range at 4.92:
 
@@ -79,7 +79,7 @@ Observed: **+0.169**.
 The best Neurofinder predictor is the worst here, and the weakest one is
 the closest. Dividing by recording length removes exactly what limits the
 correlation map on this recording. Neurofinder could not reveal that,
-because every one of its series runs 1825 to 8000 frames — a four-fold
+because every one of its series runs 1825 to 8000 frames, a four-fold
 range within which length has little room to matter. At 200 frames the
 zebrafish is nine times shorter than anything in the benchmark.
 
@@ -94,8 +94,8 @@ outside.
 arbor, with two or three somata. Cellpose finds 5 regions, which is about
 right; the correlation map finds 12, several of them in empty background.
 A method for detecting populations of cell bodies has nothing to say about
-a recording of one cell's morphology, and the figure says so more clearly
-than any number.
+a recording of one cell's morphology. The overlay shows this more directly
+than the counts do.
 
 **`Cropped_Cb_NLS_gray.tif` breaks the temporal path visibly.** At 58
 frames the correlation map detects 89 regions, nearly all of them *outside
@@ -110,8 +110,8 @@ one of them is wrong, and here the overlay shows which.
 
 That recording also broke the dF/F baseline. It is an 8-bit export whose
 background is exactly zero, and the baseline is a per-pixel low percentile,
-so 99.5% of pixels floored and the traces exploded — reported SNR around
-1e32. Region counts and positions are unaffected: Cellpose reads the raw
+so 99.5% of pixels floored and the traces exploded, giving a reported SNR
+around 1e32. Region counts and positions are unaffected: Cellpose reads the raw
 projection, and neighbour correlation is unchanged by a per-pixel scale
 factor. No trace measure from that run is usable, and the script now says
 so rather than printing the number.
@@ -121,9 +121,9 @@ so rather than printing the number.
 **Labels belong to one copy of a recording.** The zebrafish dataset ships
 two registered copies of the same field. The ROIs match one of them; they
 sit 8.9 px off the other. Neighbouring cells here are 16.7 px apart, so
-9 px of offset takes a perfect score to F1 = 0.005 — and scoring against
-the wrong copy returns near-zero without failing, which reads exactly like
-a detector that does not generalise. The first run of this analysis made
+9 px of offset takes a perfect score to F1 = 0.005. Scoring against the
+wrong copy returns near-zero without failing, which reads exactly like a
+detector that does not generalise. The first run of this analysis made
 that mistake.
 
 `run_external.py` now checks before any detector runs: it shifts the labels

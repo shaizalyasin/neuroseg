@@ -15,7 +15,7 @@ The `*.test` series have no public labels and are not used.
 
 ## Splits are by lab, not by series
 
-Series number is not lab: `00.xx` and `02.xx` are **both Svoboda**. There are
+Series number is not lab: `00.xx` and `02.xx` are both Svoboda. There are
 four labs across five series numbers. Same lab means same preparation and
 same optics, so a Svoboda-to-Svoboda split measures how well a method
 generalises to another recording from the same rig, not to another lab.
@@ -28,13 +28,13 @@ that check before any job is submitted.
 
 ## Series that matter most
 
-- **`03.00`** — 621 neurons, by far the densest set. Densely packed somata are
+- **`03.00`**: 621 neurons, by far the densest set. Densely packed somata are
   where a morphology detector merges neighbours and where temporal evidence
   should be able to separate them, so it is the most informative series for
   the fusion question and gives the tightest activity curves.
-- **`02.00`** — the development series: 8 Hz, 197 neurons, used for every
+- **`02.00`**: the development series, 8 Hz, 197 neurons, used for every
   smoke test and the determinism check.
-- **`04.01`** — runs at 3 Hz against 7–8 Hz everywhere else. A different
+- **`04.01`**: runs at 3 Hz against 7-8 Hz everywhere else. A different
   temporal regime, so it is tagged `excluded` from pooled results and treated
   as its own condition rather than silently averaged in.
 
@@ -51,7 +51,7 @@ rate. A fixed frame count means different durations at 3, 7 and 8 Hz, and
 
 ## What the raw data is actually like
 
-Worth knowing before trusting any derived quantity:
+Three properties that bear on any derived quantity:
 
 - **24.6% of raw pixel values in `02.00` are exactly 0.** The data is
   photon-starved, so a low-percentile baseline taken per pixel is 0 for 97% of
@@ -95,7 +95,7 @@ nuclear marker and/or hand annotations from the dataset providers", without
 naming which set is which.
 
 So `00` labels every neuron the marker shows, active or not, while the other
-sets label what an annotator could see -- partly using activity. A detector
+sets label what an annotator could see, partly using activity. A detector
 that reads only temporal signal is therefore being scored against a different
 target on `00` than on `01`, `02` and `04`.
 
@@ -124,8 +124,8 @@ Training is 12 anatomical plus 2 activity-influenced recordings; held out is
 annotation protocol**, and a train-versus-held-out contrast cannot be read as
 a generalisation result on its own.
 
-This was checked rather than assumed. The H1 finding -- that fusion gain
-tracks the temporal channel's relative strength -- survives it: regressing
+This was checked rather than assumed. The H1 finding, that fusion gain
+tracks the temporal channel's relative strength, survives it: regressing
 gain on both, the strength ratio holds (t = 4.65) while protocol does not
 (t = 1.25). The H3 finding is immune by construction, being a paired
 comparison within each recording, and is the same size in both groups

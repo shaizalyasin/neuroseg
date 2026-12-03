@@ -27,6 +27,10 @@ PLAN.md
 DATA_INVENTORY.md
 STATUS.md
 
+# My own cluster walkthrough: my account, my ssh alias, my checkout.
+# The scripts that were actually run are in jobs/ and are tracked.
+docs/cluster.md
+
 # Course material, not project code
 BIMAP SS26 - Kickoff.pdf
 

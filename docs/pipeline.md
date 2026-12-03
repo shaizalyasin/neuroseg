@@ -28,7 +28,7 @@ condition, so comparisons differ only in the detector.
 **Motion correction runs once, up front, in place**, and both evidence paths
 use the result. It previously ran inside the preprocessing function, which
 returned only the dF/F stack, leaving the projections to be taken from the
-uncorrected data — so the morphology detector was scored on motion-blurred
+uncorrected data, so the morphology detector was scored on motion-blurred
 images while the temporal detector was not. Correcting in place also avoids a
 second full-size stack, about 8 GB on a full recording.
 
@@ -48,7 +48,7 @@ rather than producing ratios around 1e18. The result is **not clipped**; the
 previous clip at [−1, 20] destroyed exactly the peak amplitudes the activity
 analysis depends on.
 
-Per-neuron activity is **not** read off this stack. A single pixel in a single
+Per-neuron activity is not read off this stack. A single pixel in a single
 frame is shot-noise dominated here. Traces are extracted as raw ROI means and
 converted by `trace_dff`, where spatial averaging makes the baseline well
 defined.
@@ -114,7 +114,7 @@ and an invalid decision boundary.
 
 ROIs are kept at 20-500 pixels. Expressing that physically instead was tried,
 because the recordings run from 0.8 to 1.7 pixels per micron, so one pixel
-bound accepts a four-fold range of physical cell sizes across them -- the same
+bound accepts a four-fold range of physical cell sizes across them, the same
 kind of transfer problem the fixed threshold had.
 
 All fourteen training recordings share one scale, 1.15 px/um, so inside the
@@ -125,7 +125,7 @@ um2, converted to each recording's own scale. The training means are identical
 to three decimals, which is the check that the conversion is a no-op where it
 should be.
 
-It is **worse** on every held-out recording whose score we trust:
+It is worse on every held-out recording whose score is trustworthy:
 
 | series | px/um | physical bounds | pixel F1 | physical F1 |
 | --- | --- | --- | --- | --- |
@@ -138,9 +138,9 @@ It is **worse** on every held-out recording whose score we trust:
 Held-out mean falls from 0.406 to 0.382, or from 0.480 to 0.448 excluding
 `03.00`, whose centroid score is saturated and not used to decide this.
 
-The reason is that the area filter screens the **detector's output**, not cell
-somata. The correlation detector's spatial support is fixed in pixels -- a 5x5
-window and a temporal low-pass filter -- so its blobs have a pixel-scale floor
+The reason is that the area filter screens the detector's output, not cell
+somata. The correlation detector's spatial support is fixed in pixels, a 5x5
+window and a temporal low-pass filter, so its blobs have a pixel-scale floor
 unrelated to physical cell size, and scaling the filter by resolution scales it
 against the wrong quantity. This does not necessarily hold for Cellpose, whose
 diameter parameter is a genuine physical object scale.
@@ -151,14 +151,14 @@ diameter parameter is a genuine physical object scale.
 
 The chance-calibrated threshold also looked like it had exposed a separate
 defect. As the threshold falls, neighbouring cells merge into one component
-that exceeds `max_area` and is discarded **whole**, so a more permissive
+that exceeds `max_area` and is discarded whole, so a more permissive
 threshold returns *fewer* ROIs (`01.00`: 186 regions at 0.15, 29 at 0.049).
 
 Splitting such components by watershed from the correlation map's local maxima
-was implemented and measured. It is **worse**: mean F1 0.296 against 0.334,
+was implemented and measured. It is worse: mean F1 0.296 against 0.334,
 worse on 15 of the 19 series (paired p = 0.001). On dense fields it tiles a
-large component into cell-sized fragments rather than finding cells -- one
-component on `03.00` became 252 ROIs -- and pays for it in precision.
+large component into cell-sized fragments rather than finding cells (one
+component on `03.00` became 252 ROIs) and pays for it in precision.
 
 So the ungraceful degradation was a symptom of a threshold far below the level
 neuropil reaches, not an independent defect. A percentile threshold never
@@ -190,10 +190,10 @@ implementation:
 
 Three channels is the hard limit, not a choice: cpsam's patch embedding is
 `(1024, 3, 8, 8)`, so exactly three input channels fit. A fourth would need
-that layer replaced and retrained. The maximum projection is the one dropped —
+that layer replaced and retrained. The maximum projection is the one dropped:
 largely redundant with mean and std, and activity-biased.
 
-Duplicate detections are matched on IoU **or** centre distance. Either test
+Duplicate detections are matched on IoU or centre distance. Either test
 alone misses cases: two detections of one neuron can have near-coincident
 centres with little pixel overlap when one is much larger, and can overlap
 substantially with centres further apart.

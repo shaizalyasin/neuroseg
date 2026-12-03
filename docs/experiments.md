@@ -55,8 +55,8 @@ read every frame reproduces without a cap.
 ## Seeds
 
 The prescribed minimum is three seeds per experiment. That rule exists for
-pipelines with a stochastic component — weight initialisation, data shuffling,
-dropout — where seed-to-seed spread is the natural error bar.
+pipelines with a stochastic component (weight initialisation, data shuffling,
+dropout) where seed-to-seed spread is the natural error bar.
 
 **The detection pipeline has no such component.** There is no training.
 Motion correction, background subtraction, dF/F, the correlation map and
@@ -135,7 +135,7 @@ determinism claim is checkable from it.
 | `motion_correct`, `background_stage`, `dff_baseline`, `dff_window_seconds` | preprocessing, frozen across conditions |
 | `perturbation` | `none`, `motion`, `movie` or `movie+motion`: what was done to the input before any detection stage saw it |
 | `motion_jitter_px`, `motion_drift_px`, `motion_kind`, `motion_seed` | the injected motion, in the units `scripts/measure_motion.py` reports on the real recordings. Blank, not zero, on a run with no motion stage. `motion_kind` is `jitter`, `drift` or `both` for a motion arm and `constant` or `roundtrip` for a resampling control; see below |
-| `motion_recovery` | fraction of the injected displacement that motion correction removed; says whether correction held or broke down. **Not meaningful on either control** -- see below -- and blank on `roundtrip`, which leaves nothing to recover |
+| `motion_recovery` | fraction of the injected displacement that motion correction removed; says whether correction held or broke down. Not meaningful on either control, see below, and blank on `roundtrip`, which leaves nothing to recover |
 | `movie_source` | the stack that replaced the series' own images, for denoised runs |
 | `projection`, `cp_model`, `cp_diameter` | morphology detector settings |
 | `corr_threshold`, `corr_min_area`, `corr_max_area` | temporal detector settings |
@@ -153,12 +153,11 @@ asked for, the commit says what actually ran.
 
 Injecting motion resamples every frame, and motion correction resamples it
 again. Two resamplings strip high-frequency detail, which costs a pixel-level
-correlation map more than a time average -- and that looks exactly like
+correlation map more than a time average, and that looks exactly like
 "jitter damages temporal evidence" while being an artefact of interpolation.
 So a drop in a motion arm means nothing until the cost of the measurement
-itself is priced. The sweep carries two arms for that, and the difference
-between them is worth recording because the first one is misleading above a
-certain amplitude.
+itself is priced. The sweep carries two arms for that. They are not
+interchangeable: the first becomes misleading above a certain amplitude.
 
 **`constant`** displaces every frame by the same offset: the same resampling,
 no relative motion. Its levels are fractional on purpose, because an integer
@@ -185,7 +184,7 @@ forwards and then backwards: the same two resamplings with the same subpixel
 phases, no motion left in the stack, and the frames back on the original
 coordinates, so the ground truth still describes them at any amplitude.
 Nothing is left for correction to remove, so its recovery is undefined rather
-than zero -- a zero would read as correction having failed.
+than zero, because a zero would read as correction having failed.
 
 There is **one round trip per motion arm**, not one shared. Jitter draws
 independent per-frame offsets and drift a ramp along one direction; at the
@@ -204,8 +203,8 @@ this is reporting the measurement.
 
 ### Reading a motion arm against the control
 
-Three things about this comparison were got wrong before the control was run,
-and each is worth stating because each changed the answer.
+Three things about this comparison were wrong before the control was run.
+Each of them changed the answer.
 
 **The control's cost depends on amplitude.** On 02.00 the roundtrip gap is
 +1.0% at 4 px, +13.2% at 8 px and +31.7% at 16 px. So it has to be read at
@@ -213,7 +212,7 @@ the same amplitude as the arm it is pricing. Taking it from the far end of
 its own sweep charged an 8 px comparison with 16 px of resampling, which
 turned a settled result into an undecided one.
 
-**The seed is a pairing key, not only a replicate** -- but only against a
+**The seed is a pairing key, not only a replicate**, but only against a
 matched control. The same seed gives an arm and a round trip of *its own*
 displacement the identical shifts, and how much damage a given sequence does
 varies far more between draws than between conditions: at 8 px the drift

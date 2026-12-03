@@ -1,36 +1,38 @@
 # neuroseg
 
-Detection of neuronal cell bodies in 2D+t calcium imaging, comparing temporal and
-morphological evidence.
+Detection of neuronal cell bodies in 2D+t calcium imaging, comparing temporal
+and morphological evidence.
 
 ## Overview
 
-Calcium imaging records images over time, so there are two independent sources of
-evidence that a neuron sits at a given location: how it looks in a summary image, and
-how its pixels fluctuate over time.
+Calcium imaging records images over time, so there are two independent sources
+of evidence that a neuron sits at a given location: how it looks in a summary
+image, and how its pixels fluctuate over time.
 
-- **Correlation** detection uses only the fluctuation, so it is blind to silent cells.
+- **Correlation** detection uses only the fluctuation, so it is blind to
+  silent cells.
 - **Cellpose** uses only the appearance, so it is blind to activity.
 
-This repository runs both and scores them against Neurofinder ground truth, then uses
-four controlled experiments to ask where each detector's evidence actually comes from.
+This repository runs both and scores them against Neurofinder ground truth,
+then uses four controlled experiments to ask where each detector's evidence
+actually comes from.
 
-**To check the results, see [REPRODUCE.md](REPRODUCE.md).** Every number below is
-printed by a handful of commands that read the experiment log committed here — no GPU,
-no data download, a few minutes.
+**To check the results, see [REPRODUCE.md](REPRODUCE.md).** Every number below
+is printed by a handful of commands that read the experiment log committed
+here: no GPU, no data download, a few minutes.
 
 ## Results
 
-Reported on 18 recordings; the analyses name the one they exclude and why.
+Reported on 18 recordings; each analysis names the one it excludes and why.
 
 | Question | Finding |
 |---|---|
-| Does fusing the two kinds of evidence detect more neurons? | Not reliably — **+0.020 F1 [−0.012, +0.052]** over the better single detector, better on 10 of 18. It does help on the four held-out labs: **+0.114 [+0.084, +0.164]**, 4 of 4. |
+| Does fusing the two kinds of evidence detect more neurons? | Not reliably: **+0.020 F1 [-0.012, +0.052]** over the better single detector, better on 10 of 18. It does help on the four held-out labs, **+0.114 [+0.084, +0.164]**, 4 of 4. |
 | Are the two detectors redundant, then? | No. Requiring shape overlap rather than proximity, the correlation map keeps **44.9%** of its score against Cellpose's **81.2%**. Temporal evidence localises neurons; morphological evidence delineates them. |
 | When is temporal evidence worth reading at all? | When the recording contains events to read. Observed events per neuron per 1000 frames predicts the temporal detector's F1 at **r = +0.73** (p = 0.0005), and still does with trace noise partialled out (**+0.75**), so it is activity rather than image quality. Recording length alone does not (r = +0.46). |
-| Is Cellpose's bias towards active neurons intrinsic? | No — it is inherited from the projection it reads. A more activity-sensitive projection makes it **+0.369 [+0.228, +0.548]** more biased, on 18 of 18, while the temporal detector moves by exactly **+0.000**. |
+| Is Cellpose's bias towards active neurons intrinsic? | No, it is inherited from the projection it reads. A more activity-sensitive projection makes it **+0.369 [+0.228, +0.548]** more biased, on 18 of 18, while the temporal detector moves by exactly **+0.000**. |
 | Does motion damage the two differently? | Motion costs the temporal detector more under both components (**+11.7%** jitter, **+11.5%** drift at 4 px, above a resampling control), but jitter and drift do not separate as predicted. |
-| Does any of this hold outside Neurofinder? | Partly. On a labelled zebrafish recording — different organism, indicator, lab and annotation convention — Cellpose scores **0.765**, above its Neurofinder mean, while the correlation map falls to 0.169 at precision 0.881. The fusion model extrapolates: predicted gain **−0.149**, observed **−0.147**. See [docs/external.md](docs/external.md). |
+| Does any of this hold outside Neurofinder? | Partly. On a labelled zebrafish recording, a different organism, indicator, lab and annotation convention, Cellpose scores **0.765**, above its Neurofinder mean, while the correlation map falls to 0.169 at precision 0.881. The fusion model extrapolates: predicted gain **-0.149**, observed **-0.147**. See [docs/external.md](docs/external.md). |
 | Does denoising help the temporal detector specifically? | Not answered. The denoiser raised background neighbour-correlation from **0.03 to 0.81**, flattening the map the temporal detector reads. Measured directly with `scripts/check_denoised.py` rather than inferred from the score drop. |
 
 ## Setup
@@ -43,18 +45,19 @@ pip install -r requirements-analysis.txt   # only to check the results
 ```
 
 The second list is about 100 MB. The first adds cellpose, and with it torch
-and the CUDA stack — roughly 3 GB, needed only to run detection.
+and the CUDA stack, roughly 3 GB, needed only to run detection.
 
-Paths are not hardcoded, because the data root differs between the cluster and local
-development:
+Paths are not hardcoded, because the data root differs between the cluster and
+local development:
 
 ```bash
 export NEUROSEG_DATA=$WORK/neuroseg/data      # defaults to ./data
 export NEUROSEG_OUTPUT=$WORK/neuroseg/output  # defaults to ./results
 ```
 
-Datasets are the 19 labelled Neurofinder training series. A series is named by number
-(`02.00`); both the flat and doubled-up directory layouts are handled.
+Datasets are the 19 labelled Neurofinder training series. A series is named by
+number (`02.00`); both the flat and the doubled-up directory layouts are
+handled.
 
 ## Usage
 
@@ -86,54 +89,59 @@ python main.py --series 03.00 --method correlation
 
 Two arguments are not free choices:
 
-- `--max-frames` is not a neutral knob. Correlation quality depends on the number of
-  timepoints, so a short movie handicaps the temporal method specifically. Use the same
-  cap for every condition being compared, and full length for final results.
-- `--projection mean` keeps the morphology channel activity-blind. `max` brightens
-  active cells, which would make Cellpose partly activity-dependent and confound H3.
+- `--max-frames` is not a neutral knob. Correlation quality depends on the
+  number of timepoints, so a short movie handicaps the temporal method
+  specifically. Use the same cap for every condition being compared, and full
+  length for final results.
+- `--projection mean` keeps the morphology channel activity-blind. `max`
+  brightens active cells, which would make Cellpose partly activity-dependent
+  and confound H3.
 
 ## Preprocessing
 
 Motion correction, then dF/F, then background subtraction, frozen across all
 conditions.
 
-Background subtraction runs *after* dF/F. Subtracting a blurred copy first centres the
-data near zero and makes it partly negative, and dF/F then divides by a negative
-baseline: measured on `02.00`, F0 came out at -155 and 64% of the output pinned to the
-lower bound.
+Background subtraction runs *after* dF/F. Subtracting a blurred copy first
+centres the data near zero and makes it partly negative, and dF/F then divides
+by a negative baseline: measured on `02.00`, F0 came out at -155 and 64% of
+the output pinned to the lower bound.
 
-The dF/F baseline is the 10th percentile per pixel over the whole recording, taken
-after averaging each pixel over `--dff-window-seconds`. The smoothing is what makes a
-low percentile usable: 24.6% of raw values in this data are exactly 0, so the
-unsmoothed 10th percentile is 0 for 97% of pixels. The result is not clipped.
+The dF/F baseline is the 10th percentile per pixel over the whole recording,
+taken after averaging each pixel over `--dff-window-seconds`. The smoothing is
+what makes a low percentile usable: 24.6% of raw values in this data are
+exactly 0, so the unsmoothed 10th percentile is 0 for 97% of pixels. The
+result is not clipped.
 
-Per-neuron activity is **not** read off that stack. A single pixel in a single frame is
-shot-noise dominated here, so traces are extracted as raw ROI means and converted with
-`src.traces.trace_dff`, where spatial averaging makes the baseline well defined.
+Per-neuron activity is not read off that stack. A single pixel in a single
+frame is shot-noise dominated here, so traces are extracted as raw ROI means
+and converted with `src.traces.trace_dff`, where spatial averaging makes the
+baseline well defined.
 
 ## Scoring
 
-The headline metric reproduces the Neurofinder benchmark: one-to-one matching on region
-centres, greedy in ground-truth order, 5 px threshold, reported as precision, recall and
-F1 plus pixel-level inclusion and exclusion. IoU-matched F1 at 0.5 and 0.3 is reported
-alongside as a secondary convention.
+The headline metric reproduces the Neurofinder benchmark: one-to-one matching
+on region centres, greedy in ground-truth order, 5 px threshold, reported as
+precision, recall and F1 plus pixel-level inclusion and exclusion. IoU-matched
+F1 at 0.5 and 0.3 is reported alongside as a secondary convention.
 
-The `neurofinder` package is not installable under numpy 2 (it imports the removed
-`numpy.NaN`), so its algorithm is reimplemented in [src/evaluate.py](src/evaluate.py).
-The reimplementation was verified against the real package on 14 cases built from real
-ground truth, agreeing to within 4.4e-16; those expected values are pinned in
+The `neurofinder` package is not installable under numpy 2, since it imports
+the removed `numpy.NaN`, so its algorithm is reimplemented in
+[src/evaluate.py](src/evaluate.py). The reimplementation was verified against
+the real package on 14 cases built from real ground truth, agreeing to within
+4.4e-16; those expected values are pinned in
 [tests/test_evaluate.py](tests/test_evaluate.py).
 
-Pixel metrics such as Dice and mean IoU are deliberately not reported: a model that
-fuses a cluster of neurons into one blob scores well on them while detecting the wrong
-number of cells. The task is instance detection.
+Pixel metrics such as Dice and mean IoU are deliberately not reported: a model
+that fuses a cluster of neurons into one blob scores well on them while
+detecting the wrong number of cells. The task is instance detection.
 
 ## Splits
 
-Splits are by **lab**, not by series: `00.xx` and `02.xx` are both Svoboda, so a split
-on series number would put the same prep and optics on both sides. Training is Svoboda;
-Hausser, Losonczy and Harvey are held out. `04.01` runs at 3 Hz against 7–8 Hz
-elsewhere and is excluded from pooled results.
+Splits are by **lab**, not by series: `00.xx` and `02.xx` are both Svoboda, so
+a split on series number would put the same prep and optics on both sides.
+Training is Svoboda; Hausser, Losonczy and Harvey are held out. `04.01` runs
+at 3 Hz against 7-8 Hz elsewhere and is excluded from pooled results.
 
 ```bash
 python -c "from src.splits import describe_splits; print(describe_splits())"
@@ -163,7 +171,7 @@ other, and `experiments.csv` is derived rather than appended to:
 python -c "from src.logger import rebuild_experiments_csv as r; r()"
 ```
 
-Bulk artefacts — overlays, trace plots, per-neuron tables — go to
+Bulk artefacts, meaning overlays, trace plots and per-neuron tables, go to
 `$NEUROSEG_OUTPUT` and stay out of git.
 
 See [docs/experiments.md](docs/experiments.md) for the column reference and
@@ -210,30 +218,34 @@ neuroseg/
 └── tests/
 ```
 
-Cellpose 4.x ignores `model_type` and always loads its single `cpsam` model, so earlier
-log rows recording `cp_model=cyto3` were in fact `cpsam` runs.
+Cellpose 4.x ignores `model_type` and always loads its single `cpsam` model,
+so earlier log rows recording `cp_model=cyto3` were in fact `cpsam` runs.
 
 ## Checks
 
 ```bash
 python scripts/preflight.py   # datasets, packages, paths, splits
 python -m pytest -q           # unit tests
+python -m ruff check .        # lint, configured in pyproject.toml
 ```
 
-Run `scripts/preflight.py` before submitting any cluster job; it fails loudly on a
-missing dataset or a broken environment rather than letting every job discover
-the same problem an hour in.
+Run `scripts/preflight.py` before submitting any cluster job. It fails loudly
+on a missing dataset or a broken environment rather than letting every job
+discover the same problem an hour in.
 
 ## Documentation
 
-[docs/index.md](docs/index.md) — [data](docs/data.md),
+[docs/index.md](docs/index.md): [data](docs/data.md),
 [pipeline](docs/pipeline.md), [metrics](docs/metrics.md),
-[experiments](docs/experiments.md), and [docs/cluster.md](docs/cluster.md) for running
-on NHR@FAU TinyGPU.
+[experiments](docs/experiments.md) and [external
+recordings](docs/external.md).
+
+The SLURM scripts used on NHR@FAU TinyGPU are in [jobs/](jobs/); each one
+states at the top what it runs and why.
 
 ## References
 
-- **Correlation method** — https://orgerlab.org/wp-content/uploads/2016/12/2016-Correlating.pdf
-- **Cellpose** — https://github.com/MouseLand/cellpose
-- **Neurofinder benchmark** — http://neurofinder.codeneuro.org
-- **Matching criterion and reference scores** — HNCcorr, arXiv:1703.01999
+- Correlation method: https://orgerlab.org/wp-content/uploads/2016/12/2016-Correlating.pdf
+- Cellpose: https://github.com/MouseLand/cellpose
+- Neurofinder benchmark: http://neurofinder.codeneuro.org
+- Matching criterion and reference scores: HNCcorr, arXiv:1703.01999
