@@ -61,7 +61,7 @@ def parse_args():
                         help="Activity measure for the per-neuron section")
     # `--neurons` is the name the other analyses use for this, and the
     # tables are now kept in the repository under experiments/neurons, so
-    # every script in REPRODUCE.md is invoked the same way. A reproducer
+    # every script in docs/reproduce.md is invoked the same way. A reproducer
     # who hits "unrecognized arguments" on the fifth of five commands has
     # been failed by the instructions, not by the code.
     parser.add_argument("--output-dir", "--neurons", dest="output_dir",

@@ -20,7 +20,7 @@ jobs:
       # cellpose and its torch dependency, a multi-gigabyte download that
       # nothing here needs. The morphology detector imports cellpose lazily,
       # so the whole suite runs without it. Installing the pinned file rather
-      # than naming the packages again keeps CI and REPRODUCE.md Tier 1 on
+      # than naming the packages again keeps CI and docs/reproduce.md Tier 1 on
       # the same versions.
       - name: Install dependencies
         run: |

@@ -193,7 +193,7 @@ synthetic motion from a seeded generator and runs three seeds at every
 amplitude, and `motion_seed` is logged separately from `seed` because only the
 first varies anything.
 
-`docs/experiments.md` sets out what the error bars are instead, and what the
+[experiments.md](experiments.md) sets out what the error bars are instead, and what the
 GPU does and does not reproduce.
 
 ### Pinned versions

@@ -7,9 +7,10 @@
 | [metrics.md](metrics.md) | Scoring, why pixel-overlap metrics are rejected, and verification against the benchmark |
 | [experiments.md](experiments.md) | The experiment log, reproducing a run, and the seed question |
 | [external.md](external.md) | Recordings from outside Neurofinder, and what transfers |
+| [reproduce.md](reproduce.md) | Checking every reported number, and regenerating the log |
 
 The [README](../README.md) says what the project is and what it found.
-[REPRODUCE.md](../REPRODUCE.md) says how to check the numbers.
 
-Start with [pipeline.md](pipeline.md) for what the code does, and
-[metrics.md](metrics.md) for how results are judged.
+To check the numbers for yourself, start with [reproduce.md](reproduce.md).
+For what the code does, [pipeline.md](pipeline.md); for how results are
+judged, [metrics.md](metrics.md).

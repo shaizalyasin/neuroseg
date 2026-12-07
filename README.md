@@ -43,7 +43,7 @@ This repository runs both and scores them against Neurofinder ground truth,
 then uses four controlled experiments to ask where each detector's evidence
 actually comes from.
 
-**To check the results, see [REPRODUCE.md](REPRODUCE.md).** Every number below
+**To check the results, see [docs/reproduce.md](docs/reproduce.md).** Every number below
 is printed by a handful of commands that read the experiment log committed
 here: no GPU, no data download, a few minutes.
 
@@ -274,7 +274,8 @@ stores scores and per-neuron match lists but not pixels.
 
 ## Documentation
 
-[docs/index.md](docs/index.md): [data](docs/data.md),
+[docs/index.md](docs/index.md): [reproducing the
+results](docs/reproduce.md), [data](docs/data.md),
 [pipeline](docs/pipeline.md), [metrics](docs/metrics.md),
 [experiments](docs/experiments.md) and [external
 recordings](docs/external.md).

@@ -11,7 +11,7 @@ requires-python = ">=3.11,<3.13"
 dynamic = ["dependencies"]
 
 # requirements.txt stays the single source of truth. It is what README.md
-# and REPRODUCE.md tell people to install, and its comments explain why
+# and docs/reproduce.md tell people to install, and its comments explain why
 # cellpose and torch are pinned where they are and why the neurofinder
 # package cannot be installed at all. Reading it here keeps the two from
 # drifting apart.
