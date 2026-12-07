@@ -20,7 +20,7 @@ sizes, trace SNR and how far the two detectors agree with each other.
 
 | Recording | What it is | Frames | Labels |
 | --- | --- | --- | --- |
-| Zebrafish `Fish1_Right` | 7 dpf larva, nuclear H2B-GCaMP6f, multiphoton | 200 @ 1 Hz | 396 ImageJ ROIs |
+| Zebrafish `Fish1_Right` | 7 dpf larva, nuclear H2B-GCaMP6f, multiphoton | 200 @ 1 Hz | 396 ImageJ ROIs, Cellpose-derived; see below |
 | `6s.tif` | One neuron with its dendritic arbor | 360 | none |
 | `Cropped_Cb_NLS_gray.tif` | Dense nucleus field, two clusters | 58 | none |
 
@@ -38,9 +38,20 @@ Zebrafish against Neurofinder, both scored identically:
 | correlation | 0.169 | 0.346 |
 | fusion_channels | 0.618 | 0.528 |
 
-Cellpose scores higher on a different organism, indicator, microscope,
-lab and annotation convention than on the benchmark it was measured
-against. Morphological evidence transfers.
+Cellpose scores higher on a different organism, indicator, microscope and
+lab than on the benchmark it was measured against.
+
+**That is weaker evidence than it looks.** The deposit accompanies a
+published Fiji analysis workflow in which cell ROIs are produced by Cellpose
+and then curated, so its labels are a silver standard derived from a
+morphological segmentation rather than an independent annotation. The
+Cellpose here is not that one: a different major version, a different model,
+a different projection, no curation. But a score for any Cellpose against
+Cellpose-derived labels is not independent evidence that morphological
+evidence transfers, and the correlation map is correspondingly being scored
+against a target built the morphological way. The numbers are reported
+because the run was identical to every other one here. They are not used to
+support the transfer claim.
 
 The correlation map falls by half, but its precision is **0.881** against a
 recall of 0.093: it finds few cells and is right about nearly all of them.
@@ -139,8 +150,14 @@ and is recorded as such.
 
 ## Reading these numbers
 
-One labelled external recording is one recording. It shows that
-morphological evidence transfers and that the fusion model extrapolates; it
-cannot establish either. The temporal comparison is confounded by length
-and rate together, which is why it is reported as a failure of the
-normalisation rather than a measurement of the detector.
+One labelled external recording is one recording, and its labels are not
+independent of one of the two detectors being compared. It is consistent
+with the fusion model extrapolating; it cannot establish that morphological
+evidence transfers. The temporal comparison is confounded by length and rate
+together, which is why it is reported as a failure of the normalisation
+rather than a measurement of the detector.
+
+What the recording does establish is the restricted-range problem: every
+Neurofinder series runs 1825 to 8000 frames, and no analysis inside that
+range could have shown that the chosen normalisation breaks outside it. That
+finding does not depend on the labels at all.
