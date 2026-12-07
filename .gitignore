@@ -34,6 +34,10 @@ docs/cluster.md
 # Course material, not project code
 BIMAP SS26 - Kickoff.pdf
 
+# Cached intermediates for the overview figure. The figure itself is
+# tracked, because the README cannot render one that is not in the repository.
+figures/.overview_*.npz
+
 # Build artefacts
 *.egg-info/
 build/

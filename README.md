@@ -3,6 +3,32 @@
 Detection of neuronal cell bodies in 2D+t calcium imaging, comparing temporal
 and morphological evidence.
 
+![The two kinds of evidence, on one recording](figures/overview.png)
+
+One recording (`02.00`, 8000 frames), shown on a 160 px crop so that
+individual cells are legible. Reading left to right:
+
+- **Mean projection.** Average the movie over time and a neuron is an object,
+  a ring of cytoplasm around a dark nucleus. This is what a segmentation model
+  such as Cellpose reads, and a neuron looks the same in it whether or not it
+  ever fired.
+- **Correlation map.** Give each pixel its average correlation with its
+  neighbours and a neuron lights up, because the pixels of one cell brighten
+  and dim together while neuropil does not. This is what the temporal detector
+  reads. Compare it with the panel to its left: many cells visible there are
+  dark here. Those are the silent ones, and they are invisible to this kind of
+  evidence.
+- **The two detectors' output**, each against the ground truth (dashed).
+- **The traces below** are the ΔF/F of six labelled neurons over the whole
+  recording, chosen to span the range of peak amplitude rather than to show
+  the loudest. They are the evidence the correlation map is built from.
+
+That difference between the first two panels is the subject of this
+repository: the two sources are blind in opposite ways, and the question is
+what each contributes and whether combining them helps.
+
+Regenerate the figure with `python scripts/make_figures.py --overview`.
+
 ## Overview
 
 Calcium imaging records images over time, so there are two independent sources
@@ -32,7 +58,7 @@ Reported on 18 recordings; each analysis names the one it excludes and why.
 | When is temporal evidence worth reading at all? | When the recording contains events to read. Observed events per neuron per 1000 frames predicts the temporal detector's F1 at **r = +0.73** (p = 0.0005), and still does with trace noise partialled out (**+0.75**), so it is activity rather than image quality. Recording length alone does not (r = +0.46). |
 | Is Cellpose's bias towards active neurons intrinsic? | No, it is inherited from the projection it reads. A more activity-sensitive projection makes it **+0.369 [+0.228, +0.548]** more biased, on 18 of 18, while the temporal detector moves by exactly **+0.000**. |
 | Does motion damage the two differently? | Motion costs the temporal detector more under both components (**+11.7%** jitter, **+11.5%** drift at 4 px, above a resampling control), but jitter and drift do not separate as predicted. |
-| Does any of this hold outside Neurofinder? | Partly. On a labelled zebrafish recording, a different organism, indicator, lab and annotation convention, Cellpose scores **0.765**, above its Neurofinder mean, while the correlation map falls to 0.169 at precision 0.881. The fusion model extrapolates: predicted gain **-0.149**, observed **-0.147**. See [docs/external.md](docs/external.md). |
+| Does any of this hold outside Neurofinder? | Partly, and less than it first looked. On a labelled zebrafish recording Cellpose scores 0.765 and the correlation map 0.169 at precision 0.881, but that deposit's labels were produced by a Cellpose-based workflow, so they cannot settle whether morphological evidence transfers. What does survive: the fusion model extrapolates, predicting **-0.149** against an observed **-0.147**, and the recording exposes a restricted range the benchmark hides. See [docs/external.md](docs/external.md). |
 | Does denoising help the temporal detector specifically? | Not answered. The denoiser raised background neighbour-correlation from **0.03 to 0.81**, flattening the map the temporal detector reads. Measured directly with `scripts/check_denoised.py` rather than inferred from the score drop. |
 
 ## Setup
@@ -233,6 +259,19 @@ Run `scripts/preflight.py` before submitting any cluster job. It fails loudly
 on a missing dataset or a broken environment rather than letting every job
 discover the same problem an hour in.
 
+## Figures
+
+```bash
+python scripts/make_figures.py              # from the log, seconds, no data
+python scripts/make_figures.py --overview   # adds the panel above, needs data
+```
+
+Figures are written to [figures/](figures/) and are never edited by hand. The
+hypothesis figures import their numbers from the analysis scripts that print
+them, so a figure and the table it illustrates cannot drift apart. The
+overview panel is the one exception that needs the raw data, because the log
+stores scores and per-neuron match lists but not pixels.
+
 ## Documentation
 
 [docs/index.md](docs/index.md): [data](docs/data.md),
@@ -249,3 +288,8 @@ states at the top what it runs and why.
 - Cellpose: https://github.com/MouseLand/cellpose
 - Neurofinder benchmark: http://neurofinder.codeneuro.org
 - Matching criterion and reference scores: HNCcorr, arXiv:1703.01999
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The datasets are not covered by it and keep their
+own terms.
