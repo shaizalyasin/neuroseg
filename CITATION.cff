@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+title: >-
+  neuroseg: detection of neuronal cell bodies in 2D+t calcium imaging,
+  comparing temporal and morphological evidence
+message: If you use or refer to this work, please cite it as below.
+type: software
+authors:
+  - given-names: Muhammad Shaizal
+    family-names: Yasin
+    affiliation: Friedrich-Alexander-Universität Erlangen-Nürnberg
+repository-code: https://github.com/shaizalyasin/neuroseg
+license-url: https://github.com/shaizalyasin/neuroseg/blob/main/LICENSE
+date-released: '2026-12-08'
+abstract: >-
+  A detection pipeline and a set of controlled experiments on the 18 labelled
+  Neurofinder training series, separating two sources of evidence for a
+  neuronal cell body: temporal, a neighbour-correlation map over the dF/F
+  stack, and morphological, Cellpose on a mean projection. Three fusion
+  mechanisms are measured against both, and the two sources are compared under
+  synthetic motion, under denoising, and across the laboratory split. Every
+  run is logged with the configuration that reproduces it.
+keywords:
+  - calcium imaging
+  - cell segmentation
+  - neuron detection
+  - Neurofinder
+  - Cellpose
+  - correlation map

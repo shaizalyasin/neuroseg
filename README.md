@@ -290,7 +290,15 @@ states at the top what it runs and why.
 - Neurofinder benchmark: http://neurofinder.codeneuro.org
 - Matching criterion and reference scores: HNCcorr, arXiv:1703.01999
 
+## Citation
+
+If you use or refer to this work, cite it with the metadata in
+[CITATION.cff](CITATION.cff). GitHub reads that file, so the "Cite this
+repository" button on the repository page gives the same entry in BibTeX or
+APA.
+
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The datasets are not covered by it and keep their
-own terms.
+All rights reserved, see [LICENSE](LICENSE). The repository may be read, and
+the code run unmodified to reproduce the results; anything beyond that needs
+permission. The datasets are not covered by it and keep their own terms.
