@@ -334,6 +334,186 @@ def figure_projection(records, args):
 
 
 # --------------------------------------------------------------------------
+#  H2b: how motion damages each kind of evidence
+# --------------------------------------------------------------------------
+
+def figure_motion(records, args):
+    """Each arm beside its own round-trip control.
+
+    The control is the point of the figure. It applies the same displacement
+    and then undoes it, so it leaves no motion in the stack while charging
+    the same resampling cost. Where the dashed line falls, the solid line
+    above it is not measuring motion.
+    """
+    from scripts.analyse_perturbation import METHODS, load_sweep
+
+    points, _recovery, _parts, _by_seed, _seen = load_sweep(
+        records, "h2b", args.series, "f1_centroid")
+    if not points:
+        print("  skipping motion figure: no h2b runs in the log")
+        return
+
+    def retention(component):
+        """Score at each amplitude as a share of the zero-amplitude score."""
+        table = points.get(component, {})
+        curves = {}
+        for method in METHODS:
+            base = table.get((0.0, method))
+            if not base:
+                continue
+            start = float(np.mean(base))
+            if start <= 0:
+                continue
+            amplitudes = sorted({a for a, m in table if m == method and a > 0})
+            curves[method] = (
+                amplitudes,
+                [100.0 * float(np.mean(table[(a, method)])) / start
+                 for a in amplitudes])
+        return curves
+
+    fig, axes = plt.subplots(1, 2, figsize=(7.8, 3.5), sharey=True,
+                             layout="constrained")
+    for ax, arm, control in ((axes[0], "jitter", "roundtrip_jitter"),
+                             (axes[1], "drift", "roundtrip_drift")):
+        for method, (xs, ys) in retention(arm).items():
+            ax.plot(xs, ys, marker="o", ms=4, lw=1.4, color=COLOURS[method],
+                    label=f"{LABELS[method].split(' (')[0]}, motion")
+        for method, (xs, ys) in retention(control).items():
+            ax.plot(xs, ys, marker="s", ms=3.5, lw=1.2, ls="--",
+                    color=COLOURS[method], alpha=0.75,
+                    label=f"{LABELS[method].split(' (')[0]}, control")
+        ax.axhline(100, color="#bbbbbb", lw=0.8, ls=":")
+        ax.set_xscale("log", base=2)
+        ax.set_xlabel("Injected amplitude (px)", fontsize=9)
+        ax.set_title(arm.capitalize(), fontsize=10)
+    axes[0].set_ylabel("F1 retained against\nno injected motion (%)",
+                       fontsize=9)
+    axes[0].legend(fontsize=7, frameon=False, loc="lower left")
+    fig.suptitle("Motion costs the temporal detector more, "
+                 "but so does the control that removes it", fontsize=10)
+    save(fig, args.out, "motion")
+
+
+# --------------------------------------------------------------------------
+#  H2a: denoising
+# --------------------------------------------------------------------------
+
+def figure_denoise(records, args):
+    from scripts.analyse_denoise import paired, scores_by_arm
+
+    scores = scores_by_arm(records, "h2a", "f1_centroid")
+    series_list = paired(scores, SATURATED_METRIC_SERIES)
+    if not series_list:
+        print("  skipping denoise figure: no recording has both arms")
+        return
+    print(f"  denoise figure: {len(series_list)} recordings with both arms")
+
+    fig, ax = plt.subplots(figsize=(5.6, 3.8))
+    changes = {}
+    for method in ("cellpose", "correlation"):
+        deltas = []
+        for series in series_list:
+            low = scores[series]["raw"][method]
+            high = scores[series]["denoised"][method]
+            ax.plot([0, 1], [low, high], color=COLOURS[method], lw=1.0,
+                    alpha=0.55, marker="o", ms=3.5)
+            deltas.append(high - low)
+        changes[method] = bootstrap_ci(deltas, n=args.bootstrap,
+                                       seed=args.seed)
+        print(f"    {method:12s} change {changes[method][0]:+.3f} "
+              f"[{changes[method][1]:+.3f}, {changes[method][2]:+.3f}]")
+
+    difference = [
+        (scores[s]["denoised"]["correlation"] - scores[s]["raw"]["correlation"])
+        - (scores[s]["denoised"]["cellpose"] - scores[s]["raw"]["cellpose"])
+        for s in series_list]
+    mean, low, high = bootstrap_ci(difference, n=args.bootstrap,
+                                   seed=args.seed)
+    print(f"    difference of the two {mean:+.3f} [{low:+.3f}, {high:+.3f}]")
+
+    ax.set_xlim(-0.25, 1.25)
+    ax.set_xticks([0, 1])
+    ax.set_xticklabels(["raw", "denoised"])
+    ax.set_ylabel("Centroid-matched F1")
+    ax.set_title("Both detectors collapse, and the difference\n"
+                 "between them is not resolvable", fontsize=10)
+    ax.set_xlabel(
+        f"difference of the two changes {mean:+.3f} "
+        f"[{low:+.3f}, {high:+.3f}]", fontsize=8, color="#333333")
+    handles = [plt.Line2D([], [], color=COLOURS["cellpose"], lw=2),
+               plt.Line2D([], [], color=COLOURS["correlation"], lw=2)]
+    ax.legend(handles,
+              ["Cellpose (reads a time average)",
+               "Correlation (reads a pixel's trace)"],
+              fontsize=8, frameon=False, loc="upper right")
+    save(fig, args.out, "denoise")
+
+
+# --------------------------------------------------------------------------
+#  The pipeline, as a diagram
+# --------------------------------------------------------------------------
+
+def figure_pipeline(args):
+    """One figure for Methods: where each detector's input comes from.
+
+    Drawn rather than photographed, so the order of the stages is the order
+    in the code. The branch point is the thing worth seeing: both detectors
+    consume the same motion-corrected stack, and they diverge only after it.
+    """
+    fig, ax = plt.subplots(figsize=(7.6, 3.2))
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 4.4)
+    ax.axis("off")
+
+    def box(x, y, w, h, text, colour="#eef2f6", edge="#5b6b7b", size=8):
+        ax.add_patch(plt.Rectangle((x, y), w, h, facecolor=colour,
+                                   edgecolor=edge, lw=1.0,
+                                   joinstyle="round"))
+        ax.text(x + w / 2, y + h / 2, text, ha="center", va="center",
+                fontsize=size, color="#1f2a35", linespacing=1.35)
+
+    def arrow(x0, y0, x1, y1):
+        ax.annotate("", xy=(x1, y1), xytext=(x0, y0),
+                    arrowprops={"arrowstyle": "-|>", "color": "#5b6b7b",
+                                "lw": 1.0, "shrinkA": 1, "shrinkB": 1})
+
+    box(0.1, 1.75, 1.5, 0.9, "raw stack\n$(T, H, W)$", colour="#ffffff")
+    box(1.9, 1.75, 1.7, 0.9, "motion\ncorrection", colour="#ffffff")
+    arrow(1.6, 2.2, 1.9, 2.2)
+
+    # Morphological path.
+    box(4.2, 3.05, 1.9, 0.85, "mean and std\nprojections",
+        colour=COLOURS["cellpose"] + "22", edge=COLOURS["cellpose"])
+    box(6.5, 3.05, 1.6, 0.85, "Cellpose",
+        colour=COLOURS["cellpose"] + "22", edge=COLOURS["cellpose"])
+    arrow(3.6, 2.4, 4.2, 3.4)
+    arrow(6.1, 3.47, 6.5, 3.47)
+
+    # Temporal path.
+    box(4.2, 0.45, 1.9, 0.85, "$\\Delta F/F$, then\nbackground",
+        colour=COLOURS["correlation"] + "22", edge=COLOURS["correlation"])
+    box(6.5, 0.45, 1.6, 0.85, "correlation\nmap",
+        colour=COLOURS["correlation"] + "22", edge=COLOURS["correlation"])
+    arrow(3.6, 2.0, 4.2, 1.0)
+    arrow(6.1, 0.87, 6.5, 0.87)
+
+    box(8.4, 1.75, 1.5, 0.9, "fusion,\nthen scoring", colour="#eaf2e9",
+        edge=COLOURS["fusion_channels"])
+    arrow(8.1, 3.47, 9.15, 2.65)
+    arrow(8.1, 0.87, 9.15, 1.75)
+
+    ax.text(5.15, 4.12, "morphological evidence", ha="center", fontsize=8,
+            color=COLOURS["cellpose"])
+    ax.text(5.15, 0.12, "temporal evidence", ha="center", fontsize=8,
+            color=COLOURS["correlation"])
+    ax.text(5.3, 2.2, "both paths read the same\nmotion-corrected stack, so a\n"
+                      "comparison is the detector alone",
+            ha="center", va="center", fontsize=7.5, color="#6b7b8c",
+            style="italic")
+    save(fig, args.out, "pipeline")
+
+
+# --------------------------------------------------------------------------
 
 def main():
     args = parse_args()
@@ -349,6 +529,9 @@ def main():
                                 runs_for_hypothesis(records, args.hypothesis), records)
     figure_evidence(records, tables, args)
     figure_projection(records, args)
+    figure_motion(records, args)
+    figure_denoise(records, args)
+    figure_pipeline(args)
 
     if args.overview:
         from scripts.overview_figure import draw_overview
