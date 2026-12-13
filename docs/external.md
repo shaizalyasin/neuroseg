@@ -64,8 +64,8 @@ Both were fitted on the 18 Neurofinder recordings and asked to predict this
 one before it was scored.
 
 **The fusion model holds.** H1 found fusion's gain over the better single
-detector falls as the fraction of silent neurons rises (r = -0.617,
-p = 0.0064). The zebrafish is 50% silent, beyond Neurofinder's range of
+detector falls as the fraction of silent neurons rises (r = -0.610,
+p = 0.0072). The zebrafish is 50% silent, beyond Neurofinder's range of
 0.01 to 0.32. Extrapolating predicts a gain of **-0.149**; the observed
 fusion minus cellpose is **-0.147**. Fusion hurts here, by the amount the
 model says it should.

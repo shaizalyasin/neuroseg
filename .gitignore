@@ -30,6 +30,9 @@ STATUS.md
 # The report. Written here, published only through Overleaf, never committed.
 report/
 
+# The presentation. Same treatment as the report.
+slides/
+
 # My own cluster walkthrough: my account, my ssh alias, my checkout.
 # The scripts that were actually run are in jobs/ and are tracked.
 docs/cluster.md

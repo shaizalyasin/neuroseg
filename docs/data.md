@@ -34,9 +34,10 @@ that check before any job is submitted.
   the fusion question and gives the tightest activity curves.
 - **`02.00`**: the development series, 8 Hz, 197 neurons, used for every
   smoke test and the determinism check.
-- **`04.01`**: runs at 3 Hz against 7-8 Hz everywhere else. A different
-  temporal regime, so it is tagged `excluded` from pooled results and treated
-  as its own condition rather than silently averaged in.
+- **`04.01`**: runs at 3 Hz against 7-8 Hz everywhere else. Its metric is
+  sound, so it is pooled in the hypothesis results, and the analysis prints a
+  note saying so rather than averaging it in silently. Only `03.00` is left
+  out, because its metric saturates.
 
 ## Frame rate
 

@@ -117,7 +117,9 @@ def h1_table(records, metric="f1_centroid", hypothesis="h1"):
 def figure_fusion_gain(records, args):
     table = h1_table(records, hypothesis=args.hypothesis)
     rows = []
-    for series, scores in table.items():
+    # Sorted, because the analysis script walks the recordings in sorted
+    # order and the bootstrap draws positions, not recordings.
+    for series, scores in sorted(table.items()):
         base = best_single(scores)
         if base is None or PRIMARY_FUSION not in scores:
             continue

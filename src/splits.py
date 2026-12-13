@@ -26,7 +26,8 @@ TRAIN_LABS = ("svoboda",)
 HELDOUT_LABS = ("hausser", "losonczy", "harvey")
 
 # 04.01 runs at 3 Hz against 7-8 Hz elsewhere: a different temporal regime.
-# Keep it out of pooled results or treat it as its own condition.
+# Its metric is sound, so the hypothesis results pool it and note the regime.
+# split_by_lab still leaves it out by default, for runs that want 7-8 Hz only.
 OFF_RATE_SERIES = ("04.01",)
 
 # 03.00 is excluded from the hypothesis results because the metric fails on
