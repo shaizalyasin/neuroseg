@@ -8,7 +8,7 @@ and morphological evidence.
 One recording (`02.00`, 8000 frames), shown on a 160 px crop so that
 individual cells are legible. Reading left to right:
 
-- **Mean projection.** Average the movie over time and a neuron is an object,
+- **Mean image.** Average the movie over time and a neuron is an object,
   a ring of cytoplasm around a dark nucleus. This is what a segmentation model
   such as Cellpose reads, and a neuron looks the same in it whether or not it
   ever fired.
@@ -18,10 +18,11 @@ individual cells are legible. Reading left to right:
   reads. Compare it with the panel to its left: many cells visible there are
   dark here. Those are the silent ones, and they are invisible to this kind of
   evidence.
-- **The two detectors' output**, each against the ground truth (dashed).
+- **The two detectors' output**, each against the expert labels (dashed).
 - **The traces below** are the ΔF/F of six labelled neurons over the whole
-  recording, chosen to span the range of peak amplitude rather than to show
-  the loudest. They are the evidence the correlation map is built from.
+  recording, numbered 1 to 6 in the first panel, quietest first. They span
+  the range of peak amplitude rather than showing the loudest, and they are
+  the evidence the correlation map is built from.
 
 That difference between the first two panels is the subject of this
 repository: the two sources are blind in opposite ways, and the question is
