@@ -35,19 +35,36 @@ from src.logger import load_runs
 from src.splits import SATURATED_METRIC_SERIES
 
 # One palette for every figure, so a colour means the same thing throughout.
+# The three methods are categorical and checked for colour-blind separation.
+# The labs are a different variable, so they get their own colours: a
+# neutral grey for the tuning lab and one accent for the held-out labs,
+# never a method's colour.
 COLOURS = {
-    "cellpose": "#2d6a9f",      # morphological evidence
-    "correlation": "#c2622d",   # temporal evidence
-    "fusion_channels": "#4f8f4a",
-    "train": "#6b7b8c",
-    "heldout": "#c2622d",
+    "cellpose": "#257de0",
+    "correlation": "#f47230",
+    "fusion_channels": "#00b894",
+    "train": "#9a9a9a",
+    "heldout": "#6a4ce2",
     "gt": "#d4d4d4",
 }
 LABELS = {
-    "cellpose": "Cellpose (morphological)",
-    "correlation": "Correlation (temporal)",
-    "fusion_channels": "Fusion (input level)",
+    "cellpose": "Cellpose",
+    "correlation": "Correlation",
+    "fusion_channels": "Fusion",
 }
+SPLIT_LABELS = {
+    "train": "Svoboda lab, tuning",
+    "heldout": "Hausser and Harvey labs, held out",
+}
+INK = "#333333"
+
+# Sized for the report's 6 inch text width, so 8 pt here prints as 8 pt.
+FULL_WIDTH = 6.2
+HALF_WIDTH = 3.0
+plt.rcParams.update({"font.size": 8, "axes.titlesize": 8.5,
+                     "axes.labelsize": 8, "xtick.labelsize": 7.5,
+                     "ytick.labelsize": 7.5, "legend.fontsize": 7.5,
+                     "axes.spines.top": False, "axes.spines.right": False})
 
 # One directory, used by both the README at the repository root and the
 # report, which points \graphicspath at it. Committed, because the README
@@ -77,7 +94,7 @@ def parse_args():
                         help="reuse the cached arrays from a previous "
                              "--overview run, for tuning the layout without "
                              "recomputing the pipeline")
-    parser.add_argument("--crop", type=int, default=256,
+    parser.add_argument("--crop", type=int, default=160,
                         help="edge of the square crop for the overview panel. "
                              "0 uses the whole field, which needs about 17 GB")
     parser.add_argument("--bootstrap", type=int, default=10000)
@@ -134,27 +151,30 @@ def figure_fusion_gain(records, args):
     rows.sort(key=lambda r: r[1])
     gains = [r[1] for r in rows]
 
-    fig, ax = plt.subplots(figsize=(7.2, 3.6))
+    fig, ax = plt.subplots(figsize=(FULL_WIDTH, 2.5))
     positions = np.arange(len(rows))
     ax.bar(positions, gains,
-           color=[COLOURS[r[2]] for r in rows], width=0.75)
+           color=[COLOURS[r[2]] for r in rows], width=0.72)
     ax.axhline(0, color="black", lw=0.8)
-    ax.axhspan(low, high, color="#999999", alpha=0.18, zorder=0)
-    ax.axhline(mean, color="#333333", lw=1.0, ls="--", zorder=1)
+    ax.axhspan(low, high, color="#999999", alpha=0.18, lw=0, zorder=0)
+    ax.axhline(mean, color=INK, lw=1.0, ls="--", zorder=1)
 
-    ax.set_xticks(positions)
-    ax.set_xticklabels([r[0] for r in rows], rotation=90, fontsize=8)
-    ax.set_ylabel("F1 gain over the better\nsingle detector")
-    ax.set_title("Fusion helps where the temporal channel has something to add",
-                 fontsize=10)
+    # Recordings are not named: the bars are sorted by gain and coloured by
+    # lab, which is what the reader needs to see.
+    ax.set_xticks([])
+    ax.set_xlim(-0.6, len(rows) - 0.4)
+    ax.set_xlabel(f"The {len(rows)} recordings, sorted by gain")
+    ax.set_ylabel("F1 gain over the\nbetter single method")
 
     handles = [plt.Rectangle((0, 0), 1, 1, color=COLOURS["train"]),
-               plt.Rectangle((0, 0), 1, 1, color=COLOURS["heldout"])]
-    ax.legend(handles, ["training labs", "held-out labs"],
-              fontsize=8, frameon=False, loc="upper left")
-    ax.text(0.99, 0.04,
-            f"mean {mean:+.3f}  [{low:+.3f}, {high:+.3f}]",
-            transform=ax.transAxes, ha="right", fontsize=8, color="#333333")
+               plt.Rectangle((0, 0), 1, 1, color=COLOURS["heldout"]),
+               plt.Line2D([], [], color=INK, lw=1.0, ls="--"),
+               plt.Rectangle((0, 0), 1, 1, color="#999999", alpha=0.18)]
+    ax.legend(handles,
+              [SPLIT_LABELS["train"], SPLIT_LABELS["heldout"],
+               f"Mean, {mean:+.3f}",
+               f"95% interval, {low:+.3f} to {high:+.3f}"],
+              frameon=False, loc="upper left")
     save(fig, args.out, "fusion_gain")
 
 
@@ -166,7 +186,7 @@ def figure_division(records, args):
     centroid = h1_table(records, "f1_centroid", args.hypothesis)
     methods = (*BASELINES, PRIMARY_FUSION)
 
-    fig, ax = plt.subplots(figsize=(6.4, 3.4))
+    fig, ax = plt.subplots(figsize=(HALF_WIDTH, 2.4))
     width = 0.36
     for offset, (strict, hatch) in enumerate(((("f1_iou50"), ""),
                                               (("f1_iou30"), "//"))):
@@ -187,18 +207,17 @@ def figure_division(records, args):
                    error_kw={"lw": 1.0, "capsize": 3, "ecolor": "#333333"})
 
     ax.set_xticks(range(len(methods)))
-    ax.set_xticklabels([LABELS[m].replace(" (", "\n(") for m in methods],
-                       fontsize=9)
-    ax.set_ylabel("Centroid F1 retained\nunder overlap matching (%)")
+    ax.set_xticklabels([LABELS[m] for m in methods])
+    ax.set_ylabel("Share of centre-rule\nF1 kept (%)")
     ax.set_ylim(0, 105)
     ax.axhline(100, color="#bbbbbb", lw=0.8, ls=":")
-    ax.set_title("Temporal evidence locates neurons it cannot delineate",
-                 fontsize=10)
     handles = [plt.Rectangle((0, 0), 1, 1, color="#777777"),
-               plt.Rectangle((0, 0), 1, 1, color="#777777", alpha=0.45,
-                             hatch="//")]
-    ax.legend(handles, ["IoU-50", "IoU-30"], fontsize=8, frameon=False,
-              loc="lower left")
+               plt.Rectangle((0, 0), 1, 1, facecolor="#777777", alpha=0.45,
+                             hatch="//", edgecolor="white")]
+    # Above the axes, where no bar can run into it.
+    ax.legend(handles, ["Overlap rule, IoU 0.5", "Overlap rule, IoU 0.3"],
+              frameon=False, ncol=1, loc="lower center",
+              bbox_to_anchor=(0.5, 1.0))
     save(fig, args.out, "division")
 
 
@@ -225,21 +244,37 @@ def figure_evidence(records, tables, args):
         points.append((series, rate, scores["correlation"], gain, silent,
                        split_of(series)))
 
-    fig, axes = plt.subplots(1, 2, figsize=(7.8, 3.4), layout="constrained")
-    _scatter(axes[0], [p[1] for p in points], [p[2] for p in points], points,
-             "Events per neuron per 1000 frames",
-             "Temporal detector F1")
-    _scatter(axes[1], [p[4] for p in points], [p[3] for p in points], points,
-             "Fraction of labelled neurons silent",
-             "Fusion gain over better single")
-    axes[1].axhline(0, color="black", lw=0.8)
+    # Left: the gain against how strong correlation is next to Cellpose on
+    # the same recording. Rank correlation, because the claim is about
+    # order (stronger correlation, more gain), not about a straight line.
+    # Right: what makes correlation strong in the first place.
+    from scipy.stats import spearmanr
+
+    ratio = [table[p[0]]["correlation"] / table[p[0]]["cellpose"]
+             for p in points]
+    gains = [p[3] for p in points]
+    rho = spearmanr(ratio, gains).statistic
+
+    fig, axes = plt.subplots(1, 2, figsize=(FULL_WIDTH, 2.6),
+                             layout="constrained")
+    for point, x, y in zip(points, ratio, gains, strict=True):
+        axes[0].scatter(x, y, s=22, color=COLOURS[point[-1]], zorder=3)
+    axes[0].axhline(0, color="black", lw=0.8)
+    axes[0].text(0.04, 0.95, f"Spearman $\\rho$ = {rho:+.2f}",
+                 transform=axes[0].transAxes, va="top")
+    axes[0].set_xlabel("Correlation F1 / Cellpose F1")
+    axes[0].set_ylabel("Fusion gain over the\nbetter single method")
+
+    _scatter(axes[1], [p[1] for p in points], [p[2] for p in points], points,
+             "Events per neuron per 1000 frames", "Correlation F1")
+
     handles = [plt.Line2D([], [], marker="o", ls="", color=COLOURS["train"]),
                plt.Line2D([], [], marker="o", ls="", color=COLOURS["heldout"])]
-    axes[0].legend(handles, ["training labs", "held-out labs"],
-                   fontsize=8, frameon=False, loc="lower right")
-    fig.suptitle("Temporal evidence is worth reading when there are events to read",
-                 fontsize=10)
-    save(fig, args.out, "evidence")
+    fig.legend(handles, [SPLIT_LABELS["train"], SPLIT_LABELS["heldout"]],
+               frameon=False, ncol=2, loc="lower center",
+               bbox_to_anchor=(0.5, 1.0))
+    print(f"    fusion gain against correlation/Cellpose: Spearman {rho:+.3f}")
+    save(fig, args.out, "fusion_why")
 
 
 def _scatter(ax, xs, ys, points, xlabel, ylabel):
@@ -256,10 +291,10 @@ def _scatter(ax, xs, ys, points, xlabel, ylabel):
         ax.plot(span, slope * span + intercept, color="#333333", lw=1.0,
                 ls="--", zorder=2)
         r = np.corrcoef(xs[good], ys[good])[0, 1]
-        ax.text(0.04, 0.93, f"r = {r:+.2f}", transform=ax.transAxes,
-                fontsize=9, va="top")
-    ax.set_xlabel(xlabel, fontsize=9)
-    ax.set_ylabel(ylabel, fontsize=9)
+        ax.text(0.96, 0.05, f"Pearson r = {r:+.2f}", transform=ax.transAxes,
+                ha="right", va="bottom")
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
 
 
 def _frames_for(records, series):
@@ -304,7 +339,7 @@ def figure_projection(records, args):
         return
     print(f"  projection figure: {len(paired)} recordings with both arms")
 
-    fig, ax = plt.subplots(figsize=(5.4, 3.8))
+    fig, ax = plt.subplots(figsize=(2.3, 2.6))
     for method in ("correlation", "cellpose"):
         changes = []
         for values in paired.values():
@@ -319,19 +354,17 @@ def figure_projection(records, args):
         print(f"    {method:12s} change {mean:+.3f} "
               f"[{low_ci:+.3f}, {high_ci:+.3f}] on {len(changes)} recordings")
 
-    ax.set_xlim(-0.25, 1.25)
+    ax.set_xlim(-0.3, 1.3)
     ax.set_xticks([0, 1])
-    ax.set_xticklabels(["mean projection", "maximum projection"])
-    ax.set_ylabel("Activity slope\n(log-odds of detection per SD)")
+    ax.set_xticklabels(["Mean\nimage", "Max\nimage"])
+    ax.set_ylabel("Activity slope $b$")
     ax.axhline(0, color="#bbbbbb", lw=0.8, ls=":")
-    ax.set_title("Cellpose's activity bias is inherited from its input",
-                 fontsize=10)
     handles = [plt.Line2D([], [], color=COLOURS["cellpose"], lw=2),
                plt.Line2D([], [], color=COLOURS["correlation"], lw=2)]
-    ax.legend(handles,
-              ["Cellpose (reads the projection)",
-               "Correlation (does not, so flat)"],
-              fontsize=8, frameon=False, loc="upper left")
+    ax.legend(handles, [LABELS["cellpose"], LABELS["correlation"]],
+              frameon=False, ncol=2, loc="lower center",
+              bbox_to_anchor=(0.5, 1.0), handlelength=1.2,
+              columnspacing=1.0)
     save(fig, args.out, "projection_slopes")
 
 
@@ -373,26 +406,33 @@ def figure_motion(records, args):
                  for a in amplitudes])
         return curves
 
-    fig, axes = plt.subplots(1, 2, figsize=(7.8, 3.5), sharey=True,
+    fig, axes = plt.subplots(1, 2, figsize=(FULL_WIDTH, 2.5), sharey=True,
                              layout="constrained")
     for ax, arm, control in ((axes[0], "jitter", "roundtrip_jitter"),
                              (axes[1], "drift", "roundtrip_drift")):
+        # The amplitude the result is read at: the only one with a control
+        # where the control's own cost is small and the seeds agree.
+        ax.axvline(4, color="#bbbbbb", lw=4, alpha=0.5, zorder=0)
         for method, (xs, ys) in retention(arm).items():
-            ax.plot(xs, ys, marker="o", ms=4, lw=1.4, color=COLOURS[method],
-                    label=f"{LABELS[method].split(' (')[0]}, motion")
+            ax.plot(xs, ys, marker="o", ms=3.5, lw=1.3, color=COLOURS[method],
+                    label=f"{LABELS[method]}, motion")
         for method, (xs, ys) in retention(control).items():
-            ax.plot(xs, ys, marker="s", ms=3.5, lw=1.2, ls="--",
-                    color=COLOURS[method], alpha=0.75,
-                    label=f"{LABELS[method].split(' (')[0]}, control")
+            ax.plot(xs, ys, marker="s", ms=3, lw=1.1, ls="--",
+                    color=COLOURS[method], alpha=0.8,
+                    label=f"{LABELS[method]}, control")
         ax.axhline(100, color="#bbbbbb", lw=0.8, ls=":")
         ax.set_xscale("log", base=2)
-        ax.set_xlabel("Injected amplitude (px)", fontsize=9)
-        ax.set_title(arm.capitalize(), fontsize=10)
-    axes[0].set_ylabel("F1 retained against\nno injected motion (%)",
-                       fontsize=9)
-    axes[0].legend(fontsize=7, frameon=False, loc="lower left")
-    fig.suptitle("Motion costs the temporal detector more, "
-                 "but so does the control that removes it", fontsize=10)
+        ticks = sorted({x for curve in retention(arm).values()
+                        for x in curve[0]})
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{t:g}" for t in ticks])
+        ax.minorticks_off()
+        ax.set_xlabel("Shift added (px)")
+        ax.set_title(arm.capitalize())
+    axes[0].set_ylabel("Share of F1 kept (%)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, ncol=4, loc="lower center",
+               bbox_to_anchor=(0.5, 1.0))
     save(fig, args.out, "motion")
 
 
@@ -410,7 +450,7 @@ def figure_denoise(records, args):
         return
     print(f"  denoise figure: {len(series_list)} recordings with both arms")
 
-    fig, ax = plt.subplots(figsize=(5.6, 3.8))
+    fig, ax = plt.subplots(figsize=(HALF_WIDTH, 2.5))
     changes = {}
     for method in ("cellpose", "correlation"):
         deltas = []
@@ -433,21 +473,15 @@ def figure_denoise(records, args):
                                    seed=args.seed)
     print(f"    difference of the two {mean:+.3f} [{low:+.3f}, {high:+.3f}]")
 
-    ax.set_xlim(-0.25, 1.25)
+    ax.set_xlim(-0.3, 1.3)
     ax.set_xticks([0, 1])
-    ax.set_xticklabels(["raw", "denoised"])
-    ax.set_ylabel("Centroid-matched F1")
-    ax.set_title("Both detectors collapse, and the difference\n"
-                 "between them is not resolvable", fontsize=10)
-    ax.set_xlabel(
-        f"difference of the two changes {mean:+.3f} "
-        f"[{low:+.3f}, {high:+.3f}]", fontsize=8, color="#333333")
+    ax.set_xticklabels(["Raw movie", "Denoised movie"])
+    ax.set_ylabel("F1, centre rule")
     handles = [plt.Line2D([], [], color=COLOURS["cellpose"], lw=2),
                plt.Line2D([], [], color=COLOURS["correlation"], lw=2)]
-    ax.legend(handles,
-              ["Cellpose (reads a time average)",
-               "Correlation (reads a pixel's trace)"],
-              fontsize=8, frameon=False, loc="upper right")
+    ax.legend(handles, [LABELS["cellpose"], LABELS["correlation"]],
+              frameon=False, ncol=2, loc="lower center",
+              bbox_to_anchor=(0.5, 1.0))
     save(fig, args.out, "denoise")
 
 
@@ -456,62 +490,66 @@ def figure_denoise(records, args):
 # --------------------------------------------------------------------------
 
 def figure_pipeline(args):
-    """One figure for Methods: where each detector's input comes from.
+    """One figure for Methods: the pipeline, and where each hypothesis
+    changes it.
 
     Drawn rather than photographed, so the order of the stages is the order
-    in the code. The branch point is the thing worth seeing: both detectors
-    consume the same motion-corrected stack, and they diverge only after it.
+    in the code. Both methods read the same motion-corrected movie and part
+    only after it, which is what makes each comparison a change of one thing.
     """
-    fig, ax = plt.subplots(figsize=(7.6, 3.2))
+    fig, ax = plt.subplots(figsize=(FULL_WIDTH, 2.5))
     ax.set_xlim(0, 10)
-    ax.set_ylim(0, 4.4)
+    ax.set_ylim(0.6, 4.4)
     ax.axis("off")
 
-    def box(x, y, w, h, text, colour="#eef2f6", edge="#5b6b7b", size=8):
+    def box(x, y, w, h, text, colour="#ffffff", edge="#5b6b7b"):
         ax.add_patch(plt.Rectangle((x, y), w, h, facecolor=colour,
-                                   edgecolor=edge, lw=1.0,
-                                   joinstyle="round"))
+                                   edgecolor=edge, lw=1.0))
         ax.text(x + w / 2, y + h / 2, text, ha="center", va="center",
-                fontsize=size, color="#1f2a35", linespacing=1.35)
+                color="#1f2a35", linespacing=1.3)
+
+    def tag(x, y, name, what):
+        """A hypothesis, marked where its one change enters the pipeline."""
+        bold = name.replace(" ", "\\ ")
+        ax.text(x, y, f"$\\bf{{{bold}}}$: {what}", ha="center", va="center",
+                fontsize=7.5, color=INK,
+                bbox={"boxstyle": "round,pad=0.3", "facecolor": "#fdf6e3",
+                      "edgecolor": "#c9a227", "lw": 0.8})
 
     def arrow(x0, y0, x1, y1):
         ax.annotate("", xy=(x1, y1), xytext=(x0, y0),
                     arrowprops={"arrowstyle": "-|>", "color": "#5b6b7b",
                                 "lw": 1.0, "shrinkA": 1, "shrinkB": 1})
 
-    box(0.1, 1.75, 1.5, 0.9, "raw stack\n$(T, H, W)$", colour="#ffffff")
-    box(1.9, 1.75, 1.7, 0.9, "motion\ncorrection", colour="#ffffff")
-    arrow(1.6, 2.2, 1.9, 2.2)
+    cp, co = COLOURS["cellpose"], COLOURS["correlation"]
+    box(0.05, 1.7, 1.35, 0.9, "Raw movie")
+    box(1.7, 1.7, 1.5, 0.9, "Motion\ncorrection")
+    arrow(1.4, 2.15, 1.7, 2.15)
 
-    # Morphological path.
-    box(4.2, 3.05, 1.9, 0.85, "mean and std\nprojections",
-        colour=COLOURS["cellpose"] + "22", edge=COLOURS["cellpose"])
-    box(6.5, 3.05, 1.6, 0.85, "Cellpose",
-        colour=COLOURS["cellpose"] + "22", edge=COLOURS["cellpose"])
-    arrow(3.6, 2.4, 4.2, 3.4)
-    arrow(6.1, 3.47, 6.5, 3.47)
+    # Shape path: one image, then Cellpose.
+    box(3.75, 2.7, 2.2, 0.9, "Mean image", colour=cp + "22", edge=cp)
+    box(6.3, 2.75, 1.45, 0.8, "Cellpose", colour=cp + "22", edge=cp)
+    arrow(3.2, 2.35, 3.75, 3.1)
+    arrow(5.95, 3.15, 6.3, 3.15)
 
-    # Temporal path.
-    box(4.2, 0.45, 1.9, 0.85, "$\\Delta F/F$, then\nbackground",
-        colour=COLOURS["correlation"] + "22", edge=COLOURS["correlation"])
-    box(6.5, 0.45, 1.6, 0.85, "correlation\nmap",
-        colour=COLOURS["correlation"] + "22", edge=COLOURS["correlation"])
-    arrow(3.6, 2.0, 4.2, 1.0)
-    arrow(6.1, 0.87, 6.5, 0.87)
+    # Activity path: every frame, then the correlation map.
+    box(3.75, 0.7, 2.2, 0.9, "$\\Delta F/F$,\nbackground\nremoved",
+        colour=co + "22", edge=co)
+    box(6.3, 0.75, 1.45, 0.8, "Correlation\nmap", colour=co + "22", edge=co)
+    arrow(3.2, 1.95, 3.75, 1.2)
+    arrow(5.95, 1.15, 6.3, 1.15)
 
-    box(8.4, 1.75, 1.5, 0.9, "fusion,\nthen scoring", colour="#eaf2e9",
-        edge=COLOURS["fusion_channels"])
-    arrow(8.1, 3.47, 9.15, 2.65)
-    arrow(8.1, 0.87, 9.15, 1.75)
+    box(8.15, 1.7, 1.8, 0.9, "Outlines,\nscored against\nexpert labels",
+        colour="#e6f7f2", edge=COLOURS["fusion_channels"])
+    arrow(7.75, 3.15, 8.6, 2.6)
+    arrow(7.75, 1.15, 8.6, 1.7)
 
-    ax.text(5.15, 4.12, "morphological evidence", ha="center", fontsize=8,
-            color=COLOURS["cellpose"])
-    ax.text(5.15, 0.12, "temporal evidence", ha="center", fontsize=8,
-            color=COLOURS["correlation"])
-    ax.text(5.3, 2.2, "both paths read the same\nmotion-corrected stack, so a\n"
-                      "comparison is the detector alone",
-            ha="center", va="center", fontsize=7.5, color="#6b7b8c",
-            style="italic")
+    tag(1.45, 3.6, "Denoising and Motion", "change the movie")
+    arrow(1.0, 3.35, 0.75, 2.62)
+    tag(4.85, 4.15, "Activity bias", "mean or max image")
+    arrow(4.85, 3.92, 4.85, 3.62)
+    tag(8.95, 3.6, "Fusion", "three routes")
+    arrow(8.95, 3.35, 9.05, 2.62)
     save(fig, args.out, "pipeline")
 
 

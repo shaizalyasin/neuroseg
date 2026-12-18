@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.config import output_root, warn_if_paths_unset
 from src.logger import load_runs
-from src.splits import SATURATED_METRIC_SERIES, lab_of
+from src.splits import SATURATED_METRIC_SERIES, lab_of, label_protocol
 from scripts.analyse_hypotheses import (BASELINES, PRIMARY_FUSION, as_bool,
                                         best_single, bootstrap_ci,
                                         latest_by_series_and_method,
@@ -186,6 +186,37 @@ def report_noise_control(rows, target, label):
           "collapses was\n   standing in for signal quality)")
 
 
+def report_protocol_regression(rows):
+    """Is the fusion gain about activity evidence, or about who drew the labels?
+
+    All four held-out recordings carry hand-drawn labels, so a held-out gain
+    could come from the labels rather than from the activity evidence. Fitting
+    the gain on both at once, by least squares, separates the two: each t is a
+    coefficient over its standard error.
+    """
+    from scipy import stats
+
+    series = [s for s, e in rows.items() if np.isfinite(e["gain"])]
+    gain = np.array([rows[s]["gain"] for s in series])
+    ratio = np.array([rows[s]["ratio"] for s in series])
+    hand = np.array([label_protocol(s) != "anatomical" for s in series], float)
+    design = np.column_stack([np.ones_like(ratio), ratio, hand])
+    beta, *_ = np.linalg.lstsq(design, gain, rcond=None)
+    dof = len(gain) - design.shape[1]
+    residual = gain - design @ beta
+    variance = float(residual @ residual) / dof
+    se = np.sqrt(np.diag(variance * np.linalg.inv(design.T @ design)))
+    print("\n" + "-" * 68)
+    print("  Fusion gain on activity strength and label protocol together")
+    print("-" * 68)
+    for name, b, s in (("correlation F1 / Cellpose F1", beta[1], se[1]),
+                       ("hand-drawn labels (0 or 1)", beta[2], se[2])):
+        t_value = b / s
+        p_value = 2 * stats.t.sf(abs(t_value), dof)
+        print(f"  {name:<30} coef {b:+.3f}  t = {t_value:+.2f}  p = {p_value:.4f}")
+    print(f"  n = {len(gain)} recordings, {dof} degrees of freedom")
+
+
 def main():
     args = parse_args()
     warn_if_paths_unset()
@@ -267,6 +298,8 @@ def main():
             _, name, r, p, _ = ranked[0]
             print(f"  strongest: {name} (r = {r:+.3f}, p = {p:.4f})")
         report_noise_control(rows, target, f"Predicting {label}")
+
+    report_protocol_regression(rows)
 
     silent = [entry["recall_on_silent"] for entry in rows.values()
               if "recall_on_silent" in entry]

@@ -162,6 +162,20 @@ def slope_for(rows, measure, method):
     return float(logistic_bias(activity, found)["slope"])
 
 
+def found_by_half(rows, measure, method):
+    """Share of the quieter and the busier half of the labelled neurons found.
+
+    The halves are split by rank, so each holds half the neurons even when
+    many share an activity of zero. This shows what a steeper slope means in
+    plain terms: whether the busy neurons are found more, or the quiet ones
+    less.
+    """
+    activity, found = columns_from(rows, measure, method)
+    order = np.argsort(activity, kind="stable")
+    quiet, busy = order[: len(order) // 2], order[len(order) // 2:]
+    return float(found[quiet].mean()), float(found[busy].mean())
+
+
 def main():
     args = parse_args()
     warn_if_paths_unset()
@@ -225,6 +239,8 @@ def main():
             "control_mean": slope_for(mean_rows, args.measure,
                                       CONTROL_METHOD),
             "control_max": slope_for(max_rows, args.measure, CONTROL_METHOD),
+            "halves_mean": found_by_half(mean_rows, args.measure, TEST_METHOD),
+            "halves_max": found_by_half(max_rows, args.measure, TEST_METHOD),
         })
 
     if mismatched:
@@ -324,6 +340,19 @@ def main():
                       f"{min(a[3], b[3])} recordings in the smaller group, "
                       f"treat that as a lead\n  rather than a result.")
 
+
+    print("\n" + "-" * 76)
+    print("  Share of each half found by Cellpose, averaged over recordings")
+    print("-" * 76)
+    for index, half in enumerate(("quieter half", "busier half")):
+        on_mean = [row["halves_mean"][index] for row in rows]
+        on_max = [row["halves_max"][index] for row in rows]
+        change = [b - a for a, b in zip(on_mean, on_max)]
+        mean, low, high = bootstrap_ci(change, n=args.bootstrap, seed=args.seed)
+        print(f"  {half:<14} mean image {np.mean(on_mean):.3f}  max image "
+              f"{np.mean(on_max):.3f}  change {mean:+.3f} [{low:+.3f}, "
+              f"{high:+.3f}]  lower on {sum(c < 0 for c in change)} of "
+              f"{len(change)}")
     print("\n" + "=" * 76)
     print("  A positive change means the more activity-sensitive projection")
     print("  makes Cellpose more activity-biased, so the bias is inherited")
