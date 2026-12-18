@@ -347,7 +347,7 @@ def main():
     for index, half in enumerate(("quieter half", "busier half")):
         on_mean = [row["halves_mean"][index] for row in rows]
         on_max = [row["halves_max"][index] for row in rows]
-        change = [b - a for a, b in zip(on_mean, on_max)]
+        change = [b - a for a, b in zip(on_mean, on_max, strict=True)]
         mean, low, high = bootstrap_ci(change, n=args.bootstrap, seed=args.seed)
         print(f"  {half:<14} mean image {np.mean(on_mean):.3f}  max image "
               f"{np.mean(on_max):.3f}  change {mean:+.3f} [{low:+.3f}, "
