@@ -497,9 +497,12 @@ def figure_pipeline(args):
     in the code. Both methods read the same motion-corrected movie and part
     only after it, which is what makes each comparison a change of one thing.
     """
-    fig, ax = plt.subplots(figsize=(FULL_WIDTH, 2.5))
+    # The axes fill the whole figure, so the drawing spans the text width
+    # at its natural size instead of sitting inside default margins.
+    fig, ax = plt.subplots(figsize=(5.85, 2.0))
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
     ax.set_xlim(0, 10)
-    ax.set_ylim(0.6, 4.4)
+    ax.set_ylim(0.65, 4.75)
     ax.axis("off")
 
     def box(x, y, w, h, text, colour="#ffffff", edge="#5b6b7b"):
@@ -508,11 +511,15 @@ def figure_pipeline(args):
         ax.text(x + w / 2, y + h / 2, text, ha="center", va="center",
                 color="#1f2a35", linespacing=1.3)
 
-    def tag(x, y, name, what):
-        """A hypothesis, marked where its one change enters the pipeline."""
+    def tag(x, name, what, ha="center"):
+        """A hypothesis, marked where its one change enters the pipeline.
+
+        All tags sit on one row above the diagram, name over what changes.
+        """
         bold = name.replace(" ", "\\ ")
-        ax.text(x, y, f"$\\bf{{{bold}}}$: {what}", ha="center", va="center",
-                fontsize=7.5, color=INK,
+        ax.text(x, 4.38, f"$\\bf{{{bold}}}$\n{what}", ha=ha,
+                va="center", multialignment="center", fontsize=7.5,
+                color=INK, linespacing=1.25,
                 bbox={"boxstyle": "round,pad=0.3", "facecolor": "#fdf6e3",
                       "edgecolor": "#c9a227", "lw": 0.8})
 
@@ -522,34 +529,34 @@ def figure_pipeline(args):
                                 "lw": 1.0, "shrinkA": 1, "shrinkB": 1})
 
     cp, co = COLOURS["cellpose"], COLOURS["correlation"]
-    box(0.05, 1.7, 1.35, 0.9, "Raw movie")
-    box(1.7, 1.7, 1.5, 0.9, "Motion\ncorrection")
-    arrow(1.4, 2.15, 1.7, 2.15)
+    box(0.02, 1.7, 1.38, 0.9, "Raw movie")
+    box(1.75, 1.7, 1.5, 0.9, "Motion\ncorrection")
+    arrow(1.4, 2.15, 1.75, 2.15)
 
     # Shape path: one image, then Cellpose.
-    box(3.75, 2.7, 2.2, 0.9, "Mean image", colour=cp + "22", edge=cp)
-    box(6.3, 2.75, 1.45, 0.8, "Cellpose", colour=cp + "22", edge=cp)
-    arrow(3.2, 2.35, 3.75, 3.1)
-    arrow(5.95, 3.15, 6.3, 3.15)
+    box(3.8, 2.75, 1.9, 0.9, "Mean image", colour=cp + "22", edge=cp)
+    box(6.05, 2.75, 1.5, 0.9, "Cellpose", colour=cp + "22", edge=cp)
+    arrow(3.25, 2.4, 3.8, 3.2)
+    arrow(5.7, 3.2, 6.05, 3.2)
 
     # Activity path: every frame, then the correlation map.
-    box(3.75, 0.7, 2.2, 0.9, "$\\Delta F/F$,\nbackground\nremoved",
+    box(3.8, 0.7, 1.9, 0.9, "$\\Delta F/F$,\nbackground\nremoved",
         colour=co + "22", edge=co)
-    box(6.3, 0.75, 1.45, 0.8, "Correlation\nmap", colour=co + "22", edge=co)
-    arrow(3.2, 1.95, 3.75, 1.2)
-    arrow(5.95, 1.15, 6.3, 1.15)
+    box(6.05, 0.7, 1.5, 0.9, "Correlation\nmap", colour=co + "22", edge=co)
+    arrow(3.25, 1.9, 3.8, 1.15)
+    arrow(5.7, 1.15, 6.05, 1.15)
 
-    box(8.15, 1.7, 1.8, 0.9, "Outlines,\nscored against\nexpert labels",
+    box(7.95, 1.7, 2.03, 0.9, "Outlines,\nscored against\nexpert labels",
         colour="#e6f7f2", edge=COLOURS["fusion_channels"])
-    arrow(7.75, 3.15, 8.6, 2.6)
-    arrow(7.75, 1.15, 8.6, 1.7)
+    arrow(7.55, 3.2, 8.5, 2.6)
+    arrow(7.55, 1.15, 8.5, 1.7)
 
-    tag(1.45, 3.6, "Denoising and Motion", "change the movie")
-    arrow(1.0, 3.35, 0.75, 2.62)
-    tag(4.85, 4.15, "Activity bias", "mean or max image")
-    arrow(4.85, 3.92, 4.85, 3.62)
-    tag(8.95, 3.6, "Fusion", "three routes")
-    arrow(8.95, 3.35, 9.05, 2.62)
+    tag(0.08, "Denoising and Motion", "change the movie", ha="left")
+    arrow(0.71, 4.02, 0.71, 2.6)
+    tag(4.75, "Activity bias", "mean or max image")
+    arrow(4.75, 4.02, 4.75, 3.65)
+    tag(8.96, "Fusion", "three routes")
+    arrow(8.96, 4.02, 8.96, 2.6)
     save(fig, args.out, "pipeline")
 
 
